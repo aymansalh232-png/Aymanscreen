@@ -1,0 +1,33 @@
+name: BTC Chart Snapshots to Telegram
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  capture-and-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          pip install playwright requests
+          python -m playwright install chromium --with-deps
+
+      - name: Run snapshot
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TV_SESSION_ID: ${{ secrets.TV_SESSION_ID }}
+          TV_SESSION_ID_SIGN: ${{ secrets.TV_SESSION_ID_SIGN }}
+        run: python snapshot.py

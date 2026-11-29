@@ -1,11 +1,11 @@
 import os
 import asyncio
-from playwright.async_api import async_playwright
-import telegram
+import requests
 from datetime import datetime
+from playwright.async_api import async_playwright
 
-TG_TOKEN = os.environ["TG_TOKEN"]
-TG_CHAT_ID = os.environ["TG_CHAT_ID"]
+TG_TOKEN = os.environ.get("TG_TOKEN")
+TG_CHAT_ID = os.environ.get("TG_CHAT_ID")
 SYMBOL = "BITSTAMP:BTCUSD"
 
 TIMEFRAMES = [
@@ -38,7 +38,7 @@ async def capture_all(browser):
             await page.wait_for_timeout(10000)
             try:
                 await page.keyboard.press("Escape")
-            except Exception:
+            except:
                 pass
             screenshot = await page.screenshot(type='png', full_page=False)
             results.append((screenshot, tf['label']))
@@ -62,23 +62,21 @@ async def main():
         print("⚠️ No images captured.")
         return
 
-    print(f"📤 Sending {len(results)} images to Telegram...")
+    print("📤 Sending photos individually to Telegram...")
     
-    bot = telegram.Bot(token=TG_TOKEN)
-    media_group = []
+    # إرسال الصور واحدة تلو الأخرى لتجنب أي مشاكل في التنسيق
     for img_bytes, label in results:
-        media_group.append(
-            telegram.InputMediaPhoto(
-                media=img_bytes,
-                caption=f"BTCUSD - {label} - {datetime.now().strftime('%H:%M')}"
-            )
-        )
-
-    try:
-        await bot.send_media_group(chat_id=TG_CHAT_ID, media=media_group)
-        print("✅ Telegram send successful!")
-    except Exception as e:
-        print(f"❌ Telegram send failed: {e}")
+        url = f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto"
+        files = {'photo': (f'{label}.png', img_bytes, 'image/png')}
+        payload = {
+            'chat_id': TG_CHAT_ID,
+            'caption': f"BTCUSD - {label} - {datetime.now().strftime('%H:%M')}"
+        }
+        try:
+            resp = requests.post(url, data=payload, files=files, timeout=60)
+            print(f"Sent {label}: Status {resp.status_code}")
+        except Exception as e:
+            print(f"Error sending {label}: {e}")
 
 if __name__ == "__main__":
     asyncio.run(main())

@@ -62,9 +62,9 @@ async def main():
         print("⚠️ No images captured.")
         return
 
-    print("📤 Sending photos individually to Telegram...")
+    print("📤 Sending photos individually...")
     
-    # إرسال الصور واحدة تلو الأخرى لتجنب أي مشاكل في التنسيق
+    # هنا نرسل كل صورة على حدة، لا يوجد أي JSON معقد
     for img_bytes, label in results:
         url = f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto"
         files = {'photo': (f'{label}.png', img_bytes, 'image/png')}

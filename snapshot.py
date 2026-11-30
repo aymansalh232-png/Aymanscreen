@@ -4,79 +4,255 @@ import requests
 from datetime import datetime
 from playwright.async_api import async_playwright
 
-TG_TOKEN = os.environ.get("TG_TOKEN")
-TG_CHAT_ID = os.environ.get("TG_CHAT_ID")
+
+TG_TOKEN = os.getenv("TG_TOKEN")
+TG_CHAT_ID = os.getenv("TG_CHAT_ID")
+
 SYMBOL = "BITSTAMP:BTCUSD"
 
 TIMEFRAMES = [
-    {"interval": "D", "label": "Daily"},
-    {"interval": "240", "label": "4H"},
-    {"interval": "60", "label": "1H"},
-    {"interval": "15", "label": "15m"},
-    {"interval": "5", "label": "5m"},
+    ("D", "Daily"),
+    ("240", "4H"),
+    ("60", "1H"),
+    ("15", "15m"),
+    ("5", "5m"),
 ]
 
-async def capture_all(browser):
-    results = []
-    session_id = os.environ.get("TV_SESSION_ID")
-    session_id_sign = os.environ.get("TV_SESSION_ID_SIGN")
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
 
-    for tf in TIMEFRAMES:
+
+async def open_tradingview(browser):
+    context = await browser.new_context(
+        viewport={"width": 1280, "height": 800},
+        user_agent=USER_AGENT,
+        locale="en-US",
+        timezone_id="UTC",
+    )
+
+    page = await context.new_page()
+
+    return context, page
+
+
+async def capture_chart(browser, interval, label):
+
+    url = (
+        "https://www.tradingview.com/chart/"
+        f"?symbol={SYMBOL}&interval={interval}"
+    )
+
+    for attempt in range(1, 4):
+
+        context = None
+        page = None
+
         try:
-            url = f"https://www.tradingview.com/chart/?symbol={SYMBOL}&interval={tf['interval']}"
-            context = await browser.new_context(
-                viewport={'width': 1280, 'height': 800},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            print(f"\n📸 {label} attempt {attempt}/3")
+
+            context, page = await open_tradingview(browser)
+
+            await page.goto(
+                url,
+                wait_until="domcontentloaded",
+                timeout=60000
             )
-            if session_id and session_id_sign:
-                await context.add_cookies([
-                    {"name": "sessionid", "value": session_id, "domain": ".tradingview.com", "path": "/"},
-                    {"name": "sessionid_sign", "value": session_id_sign, "domain": ".tradingview.com", "path": "/"}
-                ])
-            page = await context.new_page()
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(10000)
+
+            # نعطي TradingView وقتًا كافيًا لرسم الشارت
+            await page.wait_for_timeout(12000)
+
+            await page.keyboard.press("Escape")
+
+            # تأكد أن الصفحة فعلاً تحتوي على TradingView
+            title = await page.title()
+
+            if not title:
+                raise Exception("TradingView page title is empty")
+
+            screenshot = await page.screenshot(
+                type="png",
+                full_page=False
+            )
+
+            print(f"✅ {label} captured")
+
+            return screenshot
+
+        except Exception as e:
+
+            print(
+                f"❌ {label} failed on attempt "
+                f"{attempt}: {e}"
+            )
+
+            if attempt < 3:
+                print("🔄 Closing and reopening TradingView...")
+                await asyncio.sleep(5)
+
+        finally:
+
             try:
-                await page.keyboard.press("Escape")
+                if page:
+                    await page.close()
             except:
                 pass
-            screenshot = await page.screenshot(type='png', full_page=False)
-            results.append((screenshot, tf['label']))
-            print(f"✅ OK: captured {tf['label']}")
-            await context.close()
-        except Exception as e:
-            print(f"❌ FAIL: {tf['label']} -> {e}")
-    return results
 
-async def main():
-    print("🚀 Starting capture...")
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=['--no-sandbox', '--disable-dev-shm-usage']
+            try:
+                if context:
+                    await context.close()
+            except:
+                pass
+
+    print(f"🚫 Could not capture {label}")
+
+    return None
+
+
+def send_telegram(image_data, label):
+
+    if not TG_TOKEN or not TG_CHAT_ID:
+        print("❌ Telegram secrets are missing")
+        return False
+
+    api = (
+        f"https://api.telegram.org/bot"
+        f"{TG_TOKEN}/sendPhoto"
+    )
+
+    caption = (
+        f"📊 BTCUSD\n"
+        f"⏱ {label}\n"
+        f"🕒 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+    )
+
+    try:
+
+        response = requests.post(
+            api,
+            data={
+                "chat_id": TG_CHAT_ID,
+                "caption": caption
+            },
+            files={
+                "photo": (
+                    f"BTCUSD_{label}.png",
+                    image_data,
+                    "image/png"
+                )
+            },
+            timeout=60
         )
-        results = await capture_all(browser)
-        await browser.close()
 
-    if not results:
-        print("⚠️ No images captured.")
+        if response.status_code == 200:
+            print(f"📤 Telegram OK: {label}")
+            return True
+
+        print(
+            f"❌ Telegram error {label}: "
+            f"{response.status_code}"
+        )
+
+        return False
+
+    except Exception as e:
+
+        print(f"❌ Telegram exception: {e}")
+
+        return False
+
+
+async def capture_cycle():
+
+    print("\n" + "=" * 50)
+    print("🚀 NEW BTCUSD CAPTURE CYCLE")
+    print(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    print("=" * 50)
+
+    if not TG_TOKEN:
+        print("❌ TG_TOKEN missing")
         return
 
-    print("📤 Sending photos individually...")
-    
-    # هنا نرسل كل صورة على حدة، لا يوجد أي JSON معقد
-    for img_bytes, label in results:
-        url = f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto"
-        files = {'photo': (f'{label}.png', img_bytes, 'image/png')}
-        payload = {
-            'chat_id': TG_CHAT_ID,
-            'caption': f"BTCUSD - {label} - {datetime.now().strftime('%H:%M')}"
-        }
+    if not TG_CHAT_ID:
+        print("❌ TG_CHAT_ID missing")
+        return
+
+    async with async_playwright() as p:
+
+        browser = None
+
         try:
-            resp = requests.post(url, data=payload, files=files, timeout=60)
-            print(f"Sent {label}: Status {resp.status_code}")
+
+            print("🌐 Starting Chromium...")
+
+            browser = await p.chromium.launch(
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--disable-blink-features=AutomationControlled",
+                ]
+            )
+
+            print("✅ Chromium started")
+
+            for interval, label in TIMEFRAMES:
+
+                image = await capture_chart(
+                    browser,
+                    interval,
+                    label
+                )
+
+                if image:
+
+                    send_telegram(
+                        image,
+                        label
+                    )
+
+                    await asyncio.sleep(2)
+
+                else:
+
+                    print(
+                        f"⚠️ Skipping Telegram for {label}"
+                    )
+
+                await asyncio.sleep(2)
+
         except Exception as e:
-            print(f"Error sending {label}: {e}")
+
+            print(f"💥 Browser/cycle error: {e}")
+
+        finally:
+
+            try:
+                if browser:
+                    await browser.close()
+            except:
+                pass
+
+    print("\n🏁 Capture cycle finished")
+
+
+async def main():
+
+    await capture_cycle()
+
 
 if __name__ == "__main__":
-    asyncio.run(main())
+
+    try:
+        asyncio.run(main())
+
+    except KeyboardInterrupt:
+
+        print("🛑 Stopped")
+
+    except Exception as e:
+
+        print(f"💥 Fatal error: {e}")

@@ -5,17 +5,21 @@ from datetime import datetime
 from playwright.async_api import async_playwright
 
 
+# =========================
+# SETTINGS
+# =========================
+
 TG_TOKEN = os.getenv("TG_TOKEN")
 TG_CHAT_ID = os.getenv("TG_CHAT_ID")
 
 SYMBOL = "BITSTAMP:BTCUSD"
 
 TIMEFRAMES = [
-    ("D", "Daily"),
+    ("D", "1D"),
     ("240", "4H"),
     ("60", "1H"),
-    ("15", "15m"),
-    ("5", "5m"),
+    ("15", "15M"),
+    ("5", "5M"),
 ]
 
 USER_AGENT = (
@@ -25,35 +29,89 @@ USER_AGENT = (
 )
 
 
-async def open_tradingview(browser):
-    context = await browser.new_context(
-        viewport={"width": 1280, "height": 800},
-        user_agent=USER_AGENT,
-        locale="en-US",
-        timezone_id="UTC",
+# =========================
+# TELEGRAM
+# =========================
+
+def send_telegram(image, timeframe):
+
+    if not TG_TOKEN or not TG_CHAT_ID:
+        print("❌ Telegram secrets are missing")
+        return False
+
+    url = f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto"
+
+    caption = (
+        f"📊 BTCUSD — {timeframe}\n"
+        f"🕒 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
     )
 
-    page = await context.new_page()
+    try:
+        response = requests.post(
+            url,
+            data={
+                "chat_id": TG_CHAT_ID,
+                "caption": caption
+            },
+            files={
+                "photo": (
+                    f"BTCUSD_{timeframe}.png",
+                    image,
+                    "image/png"
+                )
+            },
+            timeout=60
+        )
 
-    return context, page
+        if response.status_code == 200:
+            print(f"✅ Telegram sent: {timeframe}")
+            return True
+
+        print(
+            f"❌ Telegram failed: {timeframe} "
+            f"{response.status_code}"
+        )
+
+    except Exception as e:
+        print(f"❌ Telegram exception: {e}")
+
+    return False
 
 
-async def capture_chart(browser, interval, label):
+# =========================
+# CAPTURE
+# =========================
+
+async def capture_chart(browser, interval, timeframe):
 
     url = (
-        "https://www.tradingview.com/chart/"
+        f"https://www.tradingview.com/chart/"
         f"?symbol={SYMBOL}&interval={interval}"
     )
 
+    # 3 محاولات لكل فريم
     for attempt in range(1, 4):
 
         context = None
         page = None
 
         try:
-            print(f"\n📸 {label} attempt {attempt}/3")
 
-            context, page = await open_tradingview(browser)
+            print(
+                f"\n📸 {timeframe} "
+                f"attempt {attempt}/3"
+            )
+
+            context = await browser.new_context(
+                viewport={
+                    "width": 1280,
+                    "height": 800
+                },
+                user_agent=USER_AGENT,
+                locale="en-US"
+            )
+
+            page = await context.new_page()
 
             await page.goto(
                 url,
@@ -61,35 +119,45 @@ async def capture_chart(browser, interval, label):
                 timeout=60000
             )
 
-            # نعطي TradingView وقتًا كافيًا لرسم الشارت
+            # انتظار تحميل الشارت
             await page.wait_for_timeout(12000)
 
-            await page.keyboard.press("Escape")
+            # إغلاق أي popup
+            try:
+                await page.keyboard.press("Escape")
+            except:
+                pass
 
-            # تأكد أن الصفحة فعلاً تحتوي على TradingView
+            # تأكيد أن الصفحة موجودة
             title = await page.title()
 
             if not title:
-                raise Exception("TradingView page title is empty")
+                raise Exception(
+                    "TradingView title is empty"
+                )
 
-            screenshot = await page.screenshot(
+            # Screenshot
+            image = await page.screenshot(
                 type="png",
                 full_page=False
             )
 
-            print(f"✅ {label} captured")
+            print(f"✅ Captured {timeframe}")
 
-            return screenshot
+            return image
 
         except Exception as e:
 
             print(
-                f"❌ {label} failed on attempt "
-                f"{attempt}: {e}"
+                f"❌ {timeframe} failed: {e}"
             )
 
             if attempt < 3:
-                print("🔄 Closing and reopening TradingView...")
+
+                print(
+                    "🔄 Reopening TradingView..."
+                )
+
                 await asyncio.sleep(5)
 
         finally:
@@ -106,77 +174,30 @@ async def capture_chart(browser, interval, label):
             except:
                 pass
 
-    print(f"🚫 Could not capture {label}")
+    print(
+        f"🚫 Failed permanently: {timeframe}"
+    )
 
     return None
 
 
-def send_telegram(image_data, label):
+# =========================
+# MAIN
+# =========================
 
-    if not TG_TOKEN or not TG_CHAT_ID:
-        print("❌ Telegram secrets are missing")
-        return False
+async def main():
 
-    api = (
-        f"https://api.telegram.org/bot"
-        f"{TG_TOKEN}/sendPhoto"
-    )
-
-    caption = (
-        f"📊 BTCUSD\n"
-        f"⏱ {label}\n"
-        f"🕒 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-    )
-
-    try:
-
-        response = requests.post(
-            api,
-            data={
-                "chat_id": TG_CHAT_ID,
-                "caption": caption
-            },
-            files={
-                "photo": (
-                    f"BTCUSD_{label}.png",
-                    image_data,
-                    "image/png"
-                )
-            },
-            timeout=60
-        )
-
-        if response.status_code == 200:
-            print(f"📤 Telegram OK: {label}")
-            return True
-
-        print(
-            f"❌ Telegram error {label}: "
-            f"{response.status_code}"
-        )
-
-        return False
-
-    except Exception as e:
-
-        print(f"❌ Telegram exception: {e}")
-
-        return False
-
-
-async def capture_cycle():
-
-    print("\n" + "=" * 50)
-    print("🚀 NEW BTCUSD CAPTURE CYCLE")
+    print("=" * 55)
+    print("🚀 BTCUSD SCREENSHOT CYCLE")
     print(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    print("=" * 50)
+    print("=" * 55)
 
     if not TG_TOKEN:
-        print("❌ TG_TOKEN missing")
+        print("❌ TG_TOKEN not found")
         return
 
     if not TG_CHAT_ID:
-        print("❌ TG_CHAT_ID missing")
+        print("❌ TG_CHAT_ID not found")
         return
 
     async with async_playwright() as p:
@@ -193,40 +214,66 @@ async def capture_cycle():
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
                     "--disable-gpu",
-                    "--disable-blink-features=AutomationControlled",
+                    "--disable-blink-features=AutomationControlled"
                 ]
             )
 
             print("✅ Chromium started")
 
-            for interval, label in TIMEFRAMES:
+            successful = 0
+
+            # =========================
+            # 1D → 4H → 1H → 15M → 5M
+            # =========================
+
+            for interval, timeframe in TIMEFRAMES:
 
                 image = await capture_chart(
                     browser,
                     interval,
-                    label
+                    timeframe
                 )
 
                 if image:
 
-                    send_telegram(
-                        image,
-                        label
-                    )
+                    # محاولة إرسال الصورة مرتين
+                    sent = False
 
-                    await asyncio.sleep(2)
+                    for send_attempt in range(1, 3):
 
-                else:
+                        print(
+                            f"📤 Sending {timeframe} "
+                            f"attempt {send_attempt}/2"
+                        )
 
-                    print(
-                        f"⚠️ Skipping Telegram for {label}"
-                    )
+                        if send_telegram(
+                            image,
+                            timeframe
+                        ):
+                            sent = True
+                            successful += 1
+                            break
+
+                        await asyncio.sleep(5)
+
+                    if not sent:
+                        print(
+                            f"⚠️ Could not send {timeframe}"
+                        )
 
                 await asyncio.sleep(2)
 
+            print()
+            print("=" * 55)
+            print(
+                f"🏁 Finished: "
+                f"{successful}/5 images sent"
+            )
+            print("=" * 55)
+
         except Exception as e:
 
-            print(f"💥 Browser/cycle error: {e}")
+            print(f"💥 Main error: {e}")
 
         finally:
 
@@ -236,22 +283,11 @@ async def capture_cycle():
             except:
                 pass
 
-    print("\n🏁 Capture cycle finished")
-
-
-async def main():
-
-    await capture_cycle()
-
 
 if __name__ == "__main__":
 
     try:
         asyncio.run(main())
-
-    except KeyboardInterrupt:
-
-        print("🛑 Stopped")
 
     except Exception as e:
 

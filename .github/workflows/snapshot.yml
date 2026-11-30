@@ -28,16 +28,36 @@ jobs:
 
       - name: Run BTCUSD Scalping Bot
         env:
+
+          # =========================
+          # GEMINI
+          # =========================
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: gemini-3.5-flash-lite
 
+          # =========================
+          # TELEGRAM
+          # =========================
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
 
+          # =========================
+          # AI SETTINGS
+          # =========================
           MIN_CONFIDENCE: "70"
 
+          # =========================
+          # SCALPING SETTINGS
+          # =========================
           SCAN_INTERVAL: "600"
           MAX_RUNS: "36"
+
+          # =========================
+          # TRADING
+          # =========================
+          # false = تحليل فقط بدون فتح صفقات حقيقية
+          # true  = السماح بتنفيذ الصفقات
+          TRADING_ENABLED: "false"
 
         run: |
           python snapshot.py

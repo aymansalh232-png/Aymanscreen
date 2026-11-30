@@ -1,15 +1,22 @@
-name: BTC Chart Snapshots to Telegram
+name: BTCUSD TradingView Screenshots
 
 on:
   workflow_dispatch:
 
+  schedule:
+    - cron: "*/10 * * * *"
+
 jobs:
-  capture-and-send:
+
+  capture:
+
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+
+    timeout-minutes: 8
 
     steps:
-      - name: Checkout
+
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Python
@@ -17,23 +24,21 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Install Python packages
         run: |
-          pip install playwright requests python-telegram-bot
+          python -m pip install --upgrade pip
+          pip install playwright requests
+
+      - name: Install Chromium
+        run: |
           python -m playwright install chromium --with-deps
 
-      - name: Run snapshots every 10 minutes
+      - name: Capture and send screenshots
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           TV_SESSION_ID: ${{ secrets.TV_SESSION_ID }}
           TV_SESSION_ID_SIGN: ${{ secrets.TV_SESSION_ID_SIGN }}
-        run: |
-          while true
-          do
-            echo "Starting snapshot: $(date)"
-            python snapshot.py
 
-            echo "Waiting 10 minutes..."
-            sleep 600
-          done
+        run: |
+          python snapshot.py

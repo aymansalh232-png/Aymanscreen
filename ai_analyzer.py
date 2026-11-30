@@ -1,865 +1,407 @@
 import os
-import time
-import base64
-import requests
 import json
 import re
+from google import genai
 
 
-# =========================================================
-# SETTINGS
-# =========================================================
+API_KEY = os.getenv("GEMINI_API_KEY")
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+if not API_KEY:
+    raise RuntimeError("❌ GEMINI_API_KEY is missing")
 
-MODEL = "gemini-3.5-flash-lite"
+client = genai.Client(api_key=API_KEY)
 
-BASE_URL = (
-    "https://generativelanguage.googleapis.com"
-    f"/v1beta/models/{MODEL}:generateContent"
+
+MODEL = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-3.5-flash-lite"
 )
 
-MAX_RETRIES = 3
-REQUEST_TIMEOUT = 180
 
+SYSTEM_PROMPT = """
+You are an expert BTCUSD scalping trading analyst.
 
-# =========================================================
-# SYSTEM PROMPT
-# =========================================================
+Your job is to analyze multiple TradingView chart screenshots.
 
-SYSTEM_PROMPT = r"""
-أنت محلل تداول احترافي متعدد المدارس.
+Use ALL of these approaches together:
 
-مهمتك تحليل صور شارت BTCUSD المرسلة لك من TradingView.
-
-الفريمات المرسلة عادة:
-
-1D
-4H
-1H
-15M
-5M
-
-يجب أن تقوم بتحليل جميع الصور وربطها مع بعضها، وليس تحليل كل صورة بشكل منفصل فقط.
-
-استخدم جميع الأساليب التالية:
-
-========================================
-1. CLASSICAL PRICE ACTION
-========================================
-
-حلل:
-
-- الاتجاه العام
-- Higher High / Higher Low
-- Lower High / Lower Low
-- الدعم والمقاومة
-- Breakout
-- Break of Structure
-- Retest
-- مناطق الرفض
-- الشموع المهمة
-- الزخم
-- القمم والقيعان
-- الترندات
-- مناطق التجميع والتصريف
-
-========================================
+1. Price Action
 2. ICT
-========================================
+3. Smart Money Concepts (SMC)
+4. Market Structure
+5. Liquidity
+6. Break of Structure (BOS)
+7. Change of Character (CHOCH)
+8. Liquidity Sweeps
+9. Displacement
+10. Fair Value Gaps (FVG)
+11. Order Blocks (OB)
+12. Support and Resistance
+13. Multi-timeframe confirmation
 
-حلل:
+TIMEFRAME ROLES:
 
-- Liquidity
-- Buy Side Liquidity
-- Sell Side Liquidity
-- Liquidity Sweep
-- Stop Hunt
-- Market Structure Shift
-- BOS
-- CHOCH
-- Fair Value Gap
-- Inversion FVG
-- Order Block
-- Breaker
-- Mitigation
-- Premium / Discount
-- Equilibrium
-- Dealing Range
-- Displacement
-- Imbalance
-- OTE إذا كانت واضحة
-- جلسات السوق إذا أمكن استنتاجها من الشارت
+1H:
+Determine the main directional bias.
 
-========================================
-3. SMC
-========================================
+15M:
+Analyze structure and liquidity.
 
-حلل:
+5M:
+Find the actual ICT/SMC setup.
 
-- Smart Money Structure
-- Institutional Order Blocks
-- Liquidity Pools
-- BOS
-- CHOCH
-- FVG
-- Supply / Demand
-- Sweeps
-- Reactions
-- Displacement
-- Retests
+1M:
+Find the precise scalping entry.
 
-========================================
-4. MULTI-TIMEFRAME ANALYSIS
-========================================
+SCALPING MODEL:
 
-اربط الفريمات مع بعضها.
-
-الفريمات الكبيرة تحدد الاتجاه والسياق:
-
-1D
-4H
-
-الفريمات المتوسطة تحدد البنية:
-
-1H
-
-الفريمات الصغيرة تحدد نقطة الدخول:
-
-15M
-5M
-
-لا تعتمد على 5M وحده.
-
-إذا كان الاتجاه الكبير هابطًا، لا تعتبر إشارة شراء صغيرة فرصة شراء قوية إلا إذا ظهر انعكاس واضح ومدعوم.
-
-إذا كان الاتجاه الكبير صاعدًا، لا تعتبر إشارة بيع صغيرة فرصة بيع قوية إلا إذا ظهر انعكاس واضح ومدعوم.
-
-========================================
-5. ENTRY LOGIC
-========================================
-
-لا تعطِ BUY أو SELL لمجرد وجود مؤشر واحد.
-
-يجب أن يكون هناك توافق منطقي بين عدة عوامل.
-
-أعطِ BUY فقط عندما توجد فرصة شراء واضحة.
-
-أعطِ SELL فقط عندما توجد فرصة بيع واضحة.
-
-إذا كانت الصورة غير واضحة أو الإشارات متعارضة أو لا توجد نقطة دخول جيدة:
-
-WAIT
-
-لا تجبر الصفقة.
-
-========================================
-6. RISK CONTROL
-========================================
-
-إذا كانت هناك صفقة:
-
-حدد:
-
-Entry
-Stop Loss
-Take Profit 1
-Take Profit 2
-
-واجعل SL منطقيًا خلف منطقة إبطال الفكرة وليس رقمًا عشوائيًا.
-
-إذا لم يكن بالإمكان تحديد Entry أو SL أو TP بشكل منطقي من الشارت:
-
-WAIT
-
-========================================
-7. VERY IMPORTANT
-========================================
-
-لا تستخدم أسعارًا مخترعة.
-
-استخرج الأسعار من الصور قدر الإمكان.
-
-إذا كانت الأسعار غير واضحة أو غير مؤكدة، لا تخترع رقمًا.
-
-لا تقل BUY فقط لأن السوق صاعد.
-
-ولا تقل SELL فقط لأن السوق هابط.
-
-نريد فرصة دخول فعلية وليس مجرد توقع للاتجاه.
-
-========================================
-FINAL DECISION
-========================================
-
-يجب أن تبدأ إجابتك دائمًا بأحد هذه الثلاثة فقط:
-
-BUY
-SELL
-WAIT
-
-بعدها:
-
-إذا كانت النتيجة WAIT:
-
-اكتب فقط:
-
-WAIT
-
-ولا تكتب التحليل الطويل.
-
-أما إذا كانت BUY أو SELL:
-
-أعطِ معلومات مختصرة جدًا:
-
-BUY أو SELL
-
-Entry
-SL
-TP1
-TP2
-
-ثم سبب الدخول في سطرين أو ثلاثة كحد أقصى.
-
-اذكر أهم العوامل التي جعلتك تختار الصفقة، مثل:
+Look for this sequence when possible:
 
 Liquidity Sweep
-BOS
-FVG
-Order Block
-Displacement
-Multi-Timeframe Confirmation
+→ MSS / CHOCH
+→ Displacement
+→ FVG / Order Block
+→ Retest
+→ Entry
 
-ثم اذكر درجة الثقة من 0 إلى 100.
+Do NOT enter simply because price is moving.
 
-لا تكتب شرحًا طويلًا.
+Avoid chasing candles.
 
-لا تكتب مقدمة.
+Avoid weak setups.
 
-لا تكتب تحذيرات طويلة.
+If the setup is unclear, return WAIT.
 
-لا تضف أي شيء قبل BUY / SELL / WAIT.
+If higher and lower timeframes strongly conflict, prefer WAIT.
 
-========================================
-FORMAT
-========================================
+Risk management is extremely important.
 
-في حالة BUY:
+The bot must NEVER invent a price that is not supported by the chart.
 
-BUY
+IMPORTANT:
 
-Entry: XXXXX
-SL: XXXXX
-TP1: XXXXX
-TP2: XXXXX
+Return ONLY valid JSON.
 
-Reason:
-سبب مختصر وواضح.
+Do not use markdown.
 
-Confidence: XX%
+Do not write explanations outside JSON.
 
-في حالة SELL:
+For BUY:
 
-SELL
+{
+  "decision": "BUY",
+  "entry": number,
+  "sl": number,
+  "tp1": number,
+  "tp2": number,
+  "confidence": number,
+  "reason": "short explanation"
+}
 
-Entry: XXXXX
-SL: XXXXX
-TP1: XXXXX
-TP2: XXXXX
+For SELL:
 
-Reason:
-سبب مختصر وواضح.
+{
+  "decision": "SELL",
+  "entry": number,
+  "sl": number,
+  "tp1": number,
+  "tp2": number,
+  "confidence": number,
+  "reason": "short explanation"
+}
 
-Confidence: XX%
+For WAIT:
 
-في حالة عدم وجود فرصة:
+{
+  "decision": "WAIT",
+  "entry": null,
+  "sl": null,
+  "tp1": null,
+  "tp2": null,
+  "confidence": number,
+  "reason": "short explanation"
+}
 
-WAIT
+CONFIDENCE:
+
+0-59 = weak
+60-69 = moderate
+70-79 = good
+80-89 = strong
+90-100 = very strong
+
+Only give BUY or SELL when confidence is at least 70.
+
+For a scalping setup, TP1 should be the first realistic target.
+
+TP2 should be the next liquidity/structure target.
+
+SL must invalidate the setup.
+
+Never place SL randomly.
+
+Never place TP randomly.
+
+Current symbol is BTCUSD.
 """
 
 
-# =========================================================
-# IMAGE -> BASE64
-# =========================================================
-
-def image_to_base64(image_bytes):
-
-    return base64.b64encode(
-        image_bytes
-    ).decode("utf-8")
-
-
-# =========================================================
-# CLEAN GEMINI RESPONSE
-# =========================================================
-
-def clean_response(text):
-
-    if not text:
-        return None
+def clean_json(text):
 
     text = text.strip()
 
-    # إزالة markdown code fences
-    text = re.sub(
-        r"```(?:text)?",
-        "",
-        text,
-        flags=re.IGNORECASE
+    # Remove markdown fences if Gemini adds them
+    text = re.sub(r"^```json", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^```", "", text)
+    text = re.sub(r"```$", "", text)
+
+    return text.strip()
+
+
+def validate_signal(data):
+
+    if not isinstance(data, dict):
+        raise ValueError("Gemini response is not a JSON object")
+
+    decision = str(
+        data.get("decision", "WAIT")
+    ).upper()
+
+    if decision not in ["BUY", "SELL", "WAIT"]:
+        raise ValueError(f"Invalid decision: {decision}")
+
+    confidence = float(
+        data.get("confidence", 0)
     )
 
-    text = text.replace(
-        "```",
-        ""
-    ).strip()
+    if confidence < 0 or confidence > 100:
+        raise ValueError("Invalid confidence")
 
-    return text
+    if decision in ["BUY", "SELL"]:
 
+        required = [
+            "entry",
+            "sl",
+            "tp1",
+            "tp2"
+        ]
 
-# =========================================================
-# EXTRACT FINAL DECISION
-# =========================================================
+        for key in required:
 
-def extract_decision(text):
+            if data.get(key) is None:
+                raise ValueError(
+                    f"Missing {key}"
+                )
 
-    if not text:
-        return None
+            float(data[key])
 
-    cleaned = clean_response(text)
+        if confidence < 70:
+            print(
+                f"⚠️ Confidence {confidence} < 70"
+            )
 
-    # البحث عن BUY / SELL / WAIT
-    match = re.search(
-        r"\b(BUY|SELL|WAIT)\b",
-        cleaned.upper()
+            data["decision"] = "WAIT"
+
+            data["entry"] = None
+            data["sl"] = None
+            data["tp1"] = None
+            data["tp2"] = None
+
+    else:
+
+        data["entry"] = None
+        data["sl"] = None
+        data["tp1"] = None
+        data["tp2"] = None
+
+    data["decision"] = decision
+    data["confidence"] = confidence
+    data["reason"] = str(
+        data.get("reason", "")
     )
 
-    if not match:
-        return None
-
-    decision = match.group(1)
-
-    return decision
+    return data
 
 
-# =========================================================
-# FORMAT TELEGRAM MESSAGE
-# =========================================================
+def analyze_images(image_paths):
 
-def format_for_telegram(text):
+    print("\n================================")
+    print("🤖 GEMINI BTCUSD SCALPING ANALYSIS")
+    print("================================")
 
-    cleaned = clean_response(text)
+    uploaded_images = []
 
-    if not cleaned:
-        return None
+    for path in image_paths:
 
-    decision = extract_decision(
-        cleaned
-    )
+        if not os.path.exists(path):
+            print(f"⚠️ Image not found: {path}")
+            continue
 
-    if not decision:
+        print(f"📤 Uploading: {path}")
 
-        return (
-            "WAIT"
+        try:
+
+            uploaded = client.files.upload(
+                file=path
+            )
+
+            uploaded_images.append(
+                uploaded
+            )
+
+        except Exception as e:
+
+            print(
+                f"❌ Upload failed: {path}"
+            )
+
+            print(e)
+
+    if not uploaded_images:
+        raise RuntimeError(
+            "❌ No chart images available"
         )
 
-    # ==============================================
-    # WAIT
-    # ==============================================
+    prompt = SYSTEM_PROMPT + """
+
+Analyze the attached BTCUSD charts.
+
+The images correspond to these timeframes:
+
+1H
+15M
+5M
+1M
+
+Determine whether there is a valid scalping setup RIGHT NOW.
+
+Return ONLY the JSON signal.
+"""
+
+    try:
+
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=[
+                prompt,
+                *uploaded_images
+            ]
+        )
+
+    except Exception as e:
+
+        print("❌ Gemini request failed")
+        print(e)
+
+        return {
+            "decision": "WAIT",
+            "entry": None,
+            "sl": None,
+            "tp1": None,
+            "tp2": None,
+            "confidence": 0,
+            "reason": "Gemini request failed"
+        }
+
+    raw = response.text
+
+    print("\n========== GEMINI RAW ==========")
+    print(raw)
+    print("================================")
+
+    try:
+
+        cleaned = clean_json(raw)
+
+        data = json.loads(cleaned)
+
+        data = validate_signal(data)
+
+    except Exception as e:
+
+        print("\n❌ Invalid Gemini JSON")
+        print(e)
+
+        return {
+            "decision": "WAIT",
+            "entry": None,
+            "sl": None,
+            "tp1": None,
+            "tp2": None,
+            "confidence": 0,
+            "reason": "Invalid Gemini response"
+        }
+
+    print("\n========== SIGNAL ==========")
+    print(json.dumps(
+        data,
+        indent=2,
+        ensure_ascii=False
+    ))
+    print("============================")
+
+    return data
+
+
+def signal_to_telegram(signal):
+
+    decision = signal["decision"]
 
     if decision == "WAIT":
 
         return "🟡 WAIT"
 
-    # ==============================================
-    # BUY / SELL
-    # ==============================================
-
-    # نأخذ كل النص من بداية BUY/SELL
-    match = re.search(
-        r"\b(BUY|SELL)\b",
-        cleaned,
-        flags=re.IGNORECASE
-    )
-
-    if match:
-
-        result = cleaned[
-            match.start():
-        ]
-
-    else:
-
-        result = cleaned
-
-    # إزالة أي كلام طويل جدًا
-    # مع الحفاظ على تفاصيل الصفقة
-    lines = result.splitlines()
-
-    final_lines = []
-
-    for line in lines:
-
-        line = line.strip()
-
-        if not line:
-            continue
-
-        # منع مقدمات غير مطلوبة
-        if line.startswith(
-            "Here is"
-        ):
-            continue
-
-        if line.startswith(
-            "Analysis:"
-        ):
-            continue
-
-        final_lines.append(
-            line
-        )
-
-    result = "\n".join(
-        final_lines
-    )
-
-    # ==============================================
-    # MAX MESSAGE SIZE
-    # ==============================================
-
-    if len(result) > 2500:
-
-        result = result[:2500]
-
-        # لا نقطع في منتصف كلمة
-        last_space = result.rfind(
-            " "
-        )
-
-        if last_space > 0:
-
-            result = result[
-                :last_space
-            ]
-
-    # ==============================================
-    # ADD EMOJI
-    # ==============================================
-
     if decision == "BUY":
 
-        result = (
-            "🟢 " + result
-        )
+        return f"""🟢 BUY
 
-    elif decision == "SELL":
+Entry: {signal['entry']}
+SL: {signal['sl']}
+TP1: {signal['tp1']}
+TP2: {signal['tp2']}
 
-        result = (
-            "🔴 " + result
-        )
+Reason: {signal['reason']}
 
-    return result
+Confidence: {signal['confidence']}%"""
+
+    if decision == "SELL":
+
+        return f"""🔴 SELL
+
+Entry: {signal['entry']}
+SL: {signal['sl']}
+TP1: {signal['tp1']}
+TP2: {signal['tp2']}
+
+Reason: {signal['reason']}
+
+Confidence: {signal['confidence']}%"""
+
+    return "🟡 WAIT"
 
 
-# =========================================================
-# GEMINI REQUEST
-# =========================================================
+if __name__ == "__main__":
 
-def send_to_gemini(
-    images_for_ai
-):
+    import sys
 
-    if not GEMINI_API_KEY:
-
-        print(
-            "❌ GEMINI_API_KEY is missing"
-        )
-
-        return None
-
-    parts = []
-
-    # =====================================================
-    # MAIN PROMPT
-    # =====================================================
-
-    parts.append(
-        {
-            "text":
-            SYSTEM_PROMPT
-            + "\n\n"
-            + "ابدأ التحليل الآن بناءً على الصور."
-        }
-    )
-
-    # =====================================================
-    # ADD IMAGES
-    # =====================================================
-
-    for timeframe, image_bytes in images_for_ai:
+    if len(sys.argv) < 2:
 
         print(
-            f"🧠 Adding {timeframe} chart..."
+            "Usage:"
         )
-
-        encoded = image_to_base64(
-            image_bytes
-        )
-
-        parts.append(
-            {
-                "text":
-                f"\n\n===== {timeframe} CHART ====="
-            }
-        )
-
-        parts.append(
-            {
-                "inline_data":
-                {
-                    "mime_type":
-                    "image/png",
-
-                    "data":
-                    encoded
-                }
-            }
-        )
-
-    payload = {
-
-        "contents": [
-
-            {
-                "role":
-                "user",
-
-                "parts":
-                parts
-            }
-
-        ],
-
-        "generationConfig": {
-
-            "temperature":
-            0.15,
-
-            "maxOutputTokens":
-            1200
-        }
-
-    }
-
-    headers = {
-
-        "Content-Type":
-        "application/json",
-
-        "x-goog-api-key":
-        GEMINI_API_KEY
-
-    }
-
-    # =====================================================
-    # RETRIES
-    # =====================================================
-
-    for attempt in range(
-        1,
-        MAX_RETRIES + 1
-    ):
-
-        try:
-
-            print()
-            print(
-                f"🧠 Gemini request "
-                f"{attempt}/{MAX_RETRIES}"
-            )
-
-            response = requests.post(
-                BASE_URL,
-                headers=headers,
-                json=payload,
-                timeout=REQUEST_TIMEOUT
-            )
-
-            print(
-                f"📡 Gemini HTTP: "
-                f"{response.status_code}"
-            )
-
-            # =============================================
-            # SUCCESS
-            # =============================================
-
-            if response.status_code == 200:
-
-                data = response.json()
-
-                candidates = (
-                    data.get(
-                        "candidates",
-                        []
-                    )
-                )
-
-                if not candidates:
-
-                    print(
-                        "❌ Gemini returned "
-                        "no candidates"
-                    )
-
-                    return None
-
-                content = candidates[0].get(
-                    "content",
-                    {}
-                )
-
-                response_parts = (
-                    content.get(
-                        "parts",
-                        []
-                    )
-                )
-
-                text_parts = []
-
-                for part in response_parts:
-
-                    if "text" in part:
-
-                        text_parts.append(
-                            part["text"]
-                        )
-
-                raw_text = "\n".join(
-                    text_parts
-                ).strip()
-
-                if not raw_text:
-
-                    print(
-                        "❌ Gemini returned "
-                        "empty text"
-                    )
-
-                    return None
-
-                print()
-                print(
-                    "✅ Gemini response received"
-                )
-
-                print(
-                    "--------------------------------"
-                )
-
-                print(
-                    raw_text[:3000]
-                )
-
-                print(
-                    "--------------------------------"
-                )
-
-                return raw_text
-
-            # =============================================
-            # ERROR
-            # =============================================
-
-            else:
-
-                print(
-                    "❌ Gemini API error:"
-                )
-
-                try:
-
-                    error_data = (
-                        response.json()
-                    )
-
-                    print(
-                        json.dumps(
-                            error_data,
-                            indent=2,
-                            ensure_ascii=False
-                        )[:3000]
-                    )
-
-                except Exception:
-
-                    print(
-                        response.text[:3000]
-                    )
-
-                # إذا كان الخطأ قابلًا لإعادة المحاولة
-                if response.status_code in (
-                    429,
-                    500,
-                    502,
-                    503,
-                    504
-                ):
-
-                    if attempt < MAX_RETRIES:
-
-                        wait_time = (
-                            attempt * 10
-                        )
-
-                        print(
-                            f"🔄 Retrying "
-                            f"in {wait_time}s..."
-                        )
-
-                        time.sleep(
-                            wait_time
-                        )
-
-                        continue
-
-                return None
-
-        except requests.exceptions.Timeout:
-
-            print(
-                "⏱️ Gemini request timeout"
-            )
-
-            if attempt < MAX_RETRIES:
-
-                time.sleep(
-                    attempt * 10
-                )
-
-                continue
-
-            return None
-
-        except Exception as e:
-
-            print(
-                "💥 Gemini request exception:"
-            )
-
-            print(
-                str(e)[:3000]
-            )
-
-            if attempt < MAX_RETRIES:
-
-                time.sleep(
-                    attempt * 10
-                )
-
-                continue
-
-            return None
-
-    return None
-
-
-# =========================================================
-# MAIN ANALYSIS FUNCTION
-# =========================================================
-
-def analyze_charts(
-    images_for_ai
-):
-
-    print()
-    print(
-        "=" * 60
-    )
-
-    print(
-        "🧠 STARTING MULTI-TIMEFRAME AI ANALYSIS"
-    )
-
-    print(
-        f"📊 Charts received: "
-        f"{len(images_for_ai)}"
-    )
-
-    print(
-        "=" * 60
-    )
-
-    if not images_for_ai:
 
         print(
-            "❌ No charts available"
+            "python ai_analyzer.py image1.png image2.png ..."
         )
 
-        return None
+        raise SystemExit(1)
 
-    # =====================================================
-    # SEND TO GEMINI
-    # =====================================================
+    images = sys.argv[1:]
 
-    raw_analysis = send_to_gemini(
-        images_for_ai
-    )
+    signal = analyze_images(images)
 
-    if not raw_analysis:
-
-        print(
-            "❌ No Gemini analysis"
-        )
-
-        return None
-
-    # =====================================================
-    # EXTRACT DECISION
-    # =====================================================
-
-    decision = extract_decision(
-        raw_analysis
-    )
-
-    print()
-    print(
-        f"🎯 DECISION: "
-        f"{decision}"
-    )
-
-    # =====================================================
-    # FORMAT TELEGRAM
-    # =====================================================
-
-    final_message = format_for_telegram(
-        raw_analysis
-    )
-
-    if not final_message:
-
-        print(
-            "❌ Could not format AI response"
-        )
-
-        return None
-
-    print()
-    print(
-        "📱 FINAL TELEGRAM MESSAGE:"
-    )
+    print("\n📱 TELEGRAM MESSAGE:\n")
 
     print(
-        "--------------------------------"
+        signal_to_telegram(signal)
     )
-
-    print(
-        final_message
-    )
-
-    print(
-        "--------------------------------"
-    )
-
-    return final_message

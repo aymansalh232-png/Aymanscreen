@@ -1,15 +1,12 @@
 name: BTC Chart Snapshots to Telegram
 
 on:
-  schedule:
-    - cron: "3,13,23,33,43,53 * * * *"
-
   workflow_dispatch:
 
 jobs:
   capture-and-send:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 360
 
     steps:
       - name: Checkout
@@ -20,15 +17,23 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install deps
+      - name: Install dependencies
         run: |
           pip install playwright requests python-telegram-bot
           python -m playwright install chromium --with-deps
 
-      - name: Run snapshot
+      - name: Run snapshots every 10 minutes
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           TV_SESSION_ID: ${{ secrets.TV_SESSION_ID }}
           TV_SESSION_ID_SIGN: ${{ secrets.TV_SESSION_ID_SIGN }}
-        run: python snapshot.py
+        run: |
+          while true
+          do
+            echo "Starting snapshot: $(date)"
+            python snapshot.py
+
+            echo "Waiting 10 minutes..."
+            sleep 600
+          done

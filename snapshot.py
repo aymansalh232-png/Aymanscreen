@@ -5,9 +5,13 @@ import requests
 
 from datetime import datetime
 
-from playwright.async_api import async_playwright
+from playwright.async_api import (
+    async_playwright
+)
 
-from ai_analyzer import analyze_charts
+from ai_analyzer import (
+    analyze_charts
+)
 
 
 # =========================================================
@@ -17,8 +21,9 @@ from ai_analyzer import analyze_charts
 TG_TOKEN = os.getenv("TG_TOKEN")
 TG_CHAT_ID = os.getenv("TG_CHAT_ID")
 
-SYMBOL = "BITSTAMP:BTCUSD"
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
+SYMBOL = "BITSTAMP:BTCUSD"
 
 TIMEFRAMES = [
     ("D", "1D"),
@@ -28,6 +33,11 @@ TIMEFRAMES = [
     ("5", "5M"),
 ]
 
+# كل 10 دقائق
+CYCLE_INTERVAL = 10 * 60
+
+# مدة التشغيل = 6 ساعات
+RUN_DURATION = 6 * 60 * 60
 
 USER_AGENT = (
     "Mozilla/5.0 "
@@ -40,91 +50,63 @@ USER_AGENT = (
 
 
 # =========================================================
-# TELEGRAM - SEND PHOTO
+# TELEGRAM - SEND IMAGE
 # =========================================================
 
 def send_photo(image, timeframe):
 
     if not TG_TOKEN:
-
         print("❌ TG_TOKEN is missing")
-
         return False
-
 
     if not TG_CHAT_ID:
-
         print("❌ TG_CHAT_ID is missing")
-
         return False
-
 
     url = (
         f"https://api.telegram.org/"
         f"bot{TG_TOKEN}/sendPhoto"
     )
 
-
     caption = (
-
         f"📊 BTCUSD — {timeframe}\n"
-
         f"🕒 "
         f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-
     )
-
 
     try:
 
         response = requests.post(
-
             url,
-
             data={
-
                 "chat_id": TG_CHAT_ID,
-
                 "caption": caption
-
             },
-
             files={
-
                 "photo": (
-
                     f"BTCUSD_{timeframe}.png",
-
                     image,
-
                     "image/png"
-
                 )
-
             },
-
             timeout=60
-
         )
-
 
         if response.status_code == 200:
 
             print(
-                f"📤 Telegram image OK: {timeframe}"
+                f"📤 Telegram image OK: "
+                f"{timeframe}"
             )
 
             return True
 
-
         print(
-            f"❌ Telegram image failed: {timeframe}"
+            f"❌ Telegram image failed: "
+            f"{timeframe}"
         )
 
-        print(
-            response.text[:2000]
-        )
-
+        print(response.text[:1000])
 
     except Exception as e:
 
@@ -132,7 +114,6 @@ def send_photo(image, timeframe):
             f"❌ Telegram image error "
             f"{timeframe}: {e}"
         )
-
 
     return False
 
@@ -144,13 +125,7 @@ def send_photo(image, timeframe):
 def send_analysis_to_telegram(analysis):
 
     if not analysis:
-
-        print(
-            "❌ No AI analysis to send"
-        )
-
         return False
-
 
     if not TG_TOKEN or not TG_CHAT_ID:
 
@@ -160,16 +135,12 @@ def send_analysis_to_telegram(analysis):
 
         return False
 
-
     url = (
         f"https://api.telegram.org/"
         f"bot{TG_TOKEN}/sendMessage"
     )
 
-
-    # Telegram message size
     max_length = 4000
-
 
     chunks = []
 
@@ -185,13 +156,10 @@ def send_analysis_to_telegram(analysis):
             ]
         )
 
-
-    print()
     print(
         f"📤 Sending AI analysis "
         f"in {len(chunks)} message(s)..."
     )
-
 
     for index, chunk in enumerate(
         chunks,
@@ -201,21 +169,13 @@ def send_analysis_to_telegram(analysis):
         try:
 
             response = requests.post(
-
                 url,
-
                 data={
-
                     "chat_id": TG_CHAT_ID,
-
                     "text": chunk
-
                 },
-
                 timeout=60
-
             )
-
 
             if response.status_code != 200:
 
@@ -224,20 +184,17 @@ def send_analysis_to_telegram(analysis):
                 )
 
                 print(
-                    response.text[:2000]
+                    response.text[:1000]
                 )
 
                 return False
-
 
             print(
                 f"✅ AI message "
                 f"{index}/{len(chunks)} sent"
             )
 
-
             time.sleep(1)
-
 
         except Exception as e:
 
@@ -246,12 +203,6 @@ def send_analysis_to_telegram(analysis):
             )
 
             return False
-
-
-    print()
-    print(
-        "✅ AI ANALYSIS SENT TO TELEGRAM"
-    )
 
     return True
 
@@ -272,16 +223,11 @@ async def capture_chart(
         f"&interval={interval}"
     )
 
-
-    # 3 attempts
-    for attempt in range(
-        1,
-        4
-    ):
+    # 3 محاولات
+    for attempt in range(1, 4):
 
         context = None
         page = None
-
 
         try:
 
@@ -291,48 +237,30 @@ async def capture_chart(
                 f"attempt {attempt}/3"
             )
 
-
-            # New context
             context = await browser.new_context(
-
                 viewport={
                     "width": 1280,
                     "height": 800
                 },
-
                 user_agent=USER_AGENT,
-
                 locale="en-US"
-
             )
-
 
             page = await context.new_page()
 
-
-            print(
-                f"🌐 Opening TradingView {timeframe}..."
-            )
-
-
+            # فتح TradingView
             await page.goto(
-
                 url,
-
                 wait_until="domcontentloaded",
-
                 timeout=60000
-
             )
 
-
-            # Wait for chart
+            # انتظار الرسم
             await page.wait_for_timeout(
                 12000
             )
 
-
-            # Close popup
+            # إغلاق Popup
             try:
 
                 await page.keyboard.press(
@@ -343,10 +271,8 @@ async def capture_chart(
 
                 pass
 
-
-            # Check title
+            # فحص الصفحة
             title = await page.title()
-
 
             if not title:
 
@@ -354,49 +280,28 @@ async def capture_chart(
                     "TradingView title is empty"
                 )
 
-
-            print(
-                f"📊 TradingView loaded: {timeframe}"
-            )
-
-
-            # Screenshot
+            # التقاط الصورة
             image = await page.screenshot(
-
                 type="png",
-
                 full_page=False
-
             )
-
-
-            if not image:
-
-                raise Exception(
-                    "Screenshot is empty"
-                )
-
 
             print(
                 f"✅ {timeframe} captured"
             )
 
-
             return image
-
 
         except Exception as e:
 
-            print()
             print(
                 f"❌ {timeframe} "
                 f"attempt {attempt} failed:"
             )
 
             print(
-                str(e)[:2000]
+                str(e)[:1000]
             )
-
 
             if attempt < 3:
 
@@ -406,53 +311,50 @@ async def capture_chart(
 
                 await asyncio.sleep(5)
 
-
         finally:
 
-            # Close page
+            # إغلاق الصفحة
             try:
 
                 if page:
-
                     await page.close()
 
             except:
 
                 pass
 
-
-            # Close context
+            # إغلاق Context
             try:
 
                 if context:
-
                     await context.close()
 
             except:
 
                 pass
 
-
     print()
+
     print(
         f"🚫 {timeframe} "
         f"failed after 3 attempts"
     )
 
-
     return None
 
 
 # =========================================================
-# MAIN
+# CAPTURE ONE FULL CYCLE
 # =========================================================
 
-async def main():
+async def run_one_cycle():
 
     print()
     print("=" * 60)
-    print("🚀 BTCUSD AI MULTI-TIMEFRAME SYSTEM")
-    print("=" * 60)
+
+    print(
+        "📸 STARTING NEW CAPTURE CYCLE"
+    )
 
     print(
         datetime.now().strftime(
@@ -462,9 +364,194 @@ async def main():
 
     print("=" * 60)
 
+    images_for_ai = []
+
+    async with async_playwright() as p:
+
+        browser = None
+
+        try:
+
+            print()
+            print(
+                "🌐 Starting Chromium..."
+            )
+
+            browser = await p.chromium.launch(
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--disable-blink-features=AutomationControlled"
+                ]
+            )
+
+            print(
+                "✅ Chromium started"
+            )
+
+            # =============================================
+            # CAPTURE ALL TIMEFRAMES
+            # =============================================
+
+            for interval, timeframe in TIMEFRAMES:
+
+                image = await capture_chart(
+                    browser,
+                    interval,
+                    timeframe
+                )
+
+                if image:
+
+                    images_for_ai.append(
+                        (
+                            timeframe,
+                            image
+                        )
+                    )
+
+                    # إرسال الصورة Telegram
+                    send_photo(
+                        image,
+                        timeframe
+                    )
+
+                else:
+
+                    print(
+                        f"⚠️ {timeframe} "
+                        f"was not captured"
+                    )
+
+                # فاصل صغير
+                await asyncio.sleep(2)
+
+        except Exception as e:
+
+            print()
+            print(
+                "💥 Browser error:"
+            )
+
+            print(
+                str(e)[:2000]
+            )
+
+        finally:
+
+            try:
+
+                if browser:
+                    await browser.close()
+
+            except:
+
+                pass
 
     # =====================================================
-    # CHECK TELEGRAM
+    # AI ANALYSIS
+    # =====================================================
+
+    print()
+    print(
+        f"📊 Captured "
+        f"{len(images_for_ai)}/"
+        f"{len(TIMEFRAMES)} charts"
+    )
+
+    # يجب وجود الفريمات الخمسة
+    if len(images_for_ai) == len(TIMEFRAMES):
+
+        print()
+        print(
+            "🧠 Sending 5 charts to Gemini..."
+        )
+
+        try:
+
+            analysis = analyze_charts(
+                images_for_ai
+            )
+
+            if analysis:
+
+                print()
+                print(
+                    "✅ Gemini analysis received"
+                )
+
+                send_analysis_to_telegram(
+                    analysis
+                )
+
+            else:
+
+                print(
+                    "❌ Gemini returned no analysis"
+                )
+
+        except Exception as e:
+
+            print()
+            print(
+                "💥 Gemini analysis error:"
+            )
+
+            print(
+                str(e)[:2000]
+            )
+
+    else:
+
+        print()
+        print(
+            "⚠️ AI analysis skipped"
+        )
+
+        print(
+            "Reason: not all 5 charts "
+            "were captured."
+        )
+
+    print()
+    print(
+        "✅ CYCLE FINISHED"
+    )
+
+
+# =========================================================
+# MAIN - 6 HOURS LOOP
+# =========================================================
+
+async def main():
+
+    print()
+    print("=" * 70)
+
+    print(
+        "🚀 BTCUSD AI MULTI-TIMEFRAME"
+    )
+
+    print(
+        "⏱️ RUN MODE: 6 HOURS"
+    )
+
+    print(
+        "🔁 INTERVAL: 10 MINUTES"
+    )
+
+    print(
+        datetime.now().strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    )
+
+    print("=" * 70)
+
+    # =====================================================
+    # CHECK SECRETS
     # =====================================================
 
     if not TG_TOKEN:
@@ -475,7 +562,6 @@ async def main():
 
         return
 
-
     if not TG_CHAT_ID:
 
         print(
@@ -484,14 +570,7 @@ async def main():
 
         return
 
-
-    # =====================================================
-    # CHECK GEMINI
-    # =====================================================
-
-    if not os.getenv(
-        "GEMINI_API_KEY"
-    ):
+    if not GEMINI_API_KEY:
 
         print(
             "❌ GEMINI_API_KEY is missing"
@@ -499,234 +578,165 @@ async def main():
 
         return
 
-
-    print()
-    print(
-        "✅ Telegram credentials found"
-    )
-
-    print(
-        "✅ Gemini API key found"
-    )
-
-
     # =====================================================
-    # IMAGES FOR GEMINI
+    # START TIMER
     # =====================================================
 
-    images_for_ai = []
+    started_at = time.monotonic()
 
+    cycle = 0
 
-    # =====================================================
-    # PLAYWRIGHT
-    # =====================================================
+    while True:
 
-    async with async_playwright() as p:
+        elapsed_total = (
+            time.monotonic()
+            - started_at
+        )
 
-        browser = None
+        # انتهت 6 ساعات
+        if elapsed_total >= RUN_DURATION:
 
+            break
+
+        cycle += 1
+
+        cycle_start = time.monotonic()
+
+        print()
+        print()
+        print("#" * 70)
+
+        print(
+            f"🔄 CYCLE #{cycle}"
+        )
+
+        remaining_hours = (
+            RUN_DURATION
+            - elapsed_total
+        ) / 3600
+
+        print(
+            f"⏳ Remaining: "
+            f"{remaining_hours:.2f} hours"
+        )
+
+        print("#" * 70)
+
+        # =================================================
+        # RUN CAPTURE + AI
+        # =================================================
 
         try:
 
-            print()
-            print(
-                "🌐 Starting Chromium..."
-            )
-
-
-            browser = await p.chromium.launch(
-
-                headless=True,
-
-                args=[
-
-                    "--no-sandbox",
-
-                    "--disable-dev-shm-usage",
-
-                    "--disable-gpu",
-
-                    "--disable-blink-features=AutomationControlled"
-
-                ]
-
-            )
-
-
-            print(
-                "✅ Chromium started"
-            )
-
-
-            # =================================================
-            # CAPTURE ALL 5 TIMEFRAMES
-            # =================================================
-
-            for interval, timeframe in TIMEFRAMES:
-
-                image = await capture_chart(
-
-                    browser,
-
-                    interval,
-
-                    timeframe
-
-                )
-
-
-                if image:
-
-                    # Save image for Gemini
-                    images_for_ai.append(
-
-                        (
-                            timeframe,
-                            image
-                        )
-
-                    )
-
-
-                    # Send image to Telegram
-                    send_photo(
-
-                        image,
-
-                        timeframe
-
-                    )
-
-
-                else:
-
-                    print(
-                        f"⚠️ {timeframe} "
-                        f"was not captured"
-                    )
-
-
-                await asyncio.sleep(2)
-
+            await run_one_cycle()
 
         except Exception as e:
 
             print()
             print(
-                "💥 Browser error:"
+                "💥 Unexpected cycle error:"
             )
 
             print(
                 str(e)[:3000]
             )
 
+            print(
+                "🔄 The system will continue..."
+            )
 
-        finally:
+        # =================================================
+        # WAIT UNTIL NEXT 10-MINUTE CYCLE
+        # =================================================
 
-            try:
+        cycle_elapsed = (
+            time.monotonic()
+            - cycle_start
+        )
 
-                if browser:
+        sleep_time = (
+            CYCLE_INTERVAL
+            - cycle_elapsed
+        )
 
-                    await browser.close()
+        # لا ننتظر إذا استغرق التصوير
+        # أكثر من 10 دقائق
+        if sleep_time < 0:
 
-            except:
+            sleep_time = 0
 
-                pass
+        # فحص مدة الـ6 ساعات
+        total_elapsed = (
+            time.monotonic()
+            - started_at
+        )
 
+        if (
+            total_elapsed >= RUN_DURATION
+        ):
 
-    # =====================================================
-    # RESULTS
-    # =====================================================
-
-    print()
-    print("=" * 60)
-
-    print(
-        f"📊 Charts captured: "
-        f"{len(images_for_ai)}/5"
-    )
-
-    print("=" * 60)
-
-
-    # =====================================================
-    # GEMINI ANALYSIS
-    # =====================================================
-
-    if len(images_for_ai) == 5:
+            break
 
         print()
         print(
-            "🧠 Sending all 5 charts to Gemini..."
-        )
-
-
-        analysis = analyze_charts(
-            images_for_ai
-        )
-
-
-        if analysis:
-
-            print()
-            print("=" * 60)
-            print(
-                "🧠 GEMINI ANALYSIS"
-            )
-            print("=" * 60)
-
-            print(
-                analysis
-            )
-
-            print("=" * 60)
-
-
-            # Send AI result
-            send_analysis_to_telegram(
-                analysis
-            )
-
-
-        else:
-
-            print()
-            print(
-                "❌ Gemini analysis failed"
-            )
-
-
-            # Send failure notification
-            send_analysis_to_telegram(
-
-                "❌ Gemini لم يتمكن من تحليل الصور.\n"
-                "راجع سجل GitHub Actions لمعرفة الخطأ."
-
-            )
-
-
-    else:
-
-        print()
-        print(
-            "⚠️ AI analysis skipped."
+            "⏸️ Waiting for next cycle..."
         )
 
         print(
-            "Reason: not all 5 charts were captured."
+            f"⏱️ Next cycle in "
+            f"{sleep_time / 60:.1f} minutes"
         )
 
+        try:
+
+            await asyncio.sleep(
+                sleep_time
+            )
+
+        except asyncio.CancelledError:
+
+            print(
+                "🛑 Sleep cancelled"
+            )
+
+            break
+
+    # =====================================================
+    # FINISHED
+    # =====================================================
+
+    total_runtime = (
+        time.monotonic()
+        - started_at
+    )
 
     print()
-    print("=" * 60)
+    print("=" * 70)
+
     print(
-        "🏁 CYCLE FINISHED"
+        "🏁 6-HOUR RUN FINISHED"
     )
-    print("=" * 60)
+
+    print(
+        f"🔄 Total cycles: {cycle}"
+    )
+
+    print(
+        f"⏱️ Runtime: "
+        f"{total_runtime / 3600:.2f} hours"
+    )
+
+    print(
+        datetime.now().strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    )
+
+    print("=" * 70)
 
 
 # =========================================================
-# START
+# RUN
 # =========================================================
 
 if __name__ == "__main__":
@@ -739,17 +749,18 @@ if __name__ == "__main__":
 
     except KeyboardInterrupt:
 
+        print()
         print(
-            "🛑 Stopped by user"
+            "🛑 Program stopped manually"
         )
 
     except Exception as e:
 
         print()
         print(
-            "💥 Fatal error:"
+            "💥 FATAL ERROR:"
         )
 
         print(
-            str(e)
-            )
+            str(e)[:3000]
+    )

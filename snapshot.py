@@ -1,43 +1,80 @@
 import os
 import asyncio
-import requests
+import time
 import json
+import requests
+
 from datetime import datetime
 
-from playwright.async_api import async_playwright
+from playwright.async_api import (
+    async_playwright
+)
 
 import ai_analyzer
 import trade_manager
 
 
-TG_TOKEN = os.environ.get("TG_TOKEN")
-TG_CHAT_ID = os.environ.get("TG_CHAT_ID")
+TG_TOKEN = os.getenv(
+    "TG_TOKEN"
+)
+
+TG_CHAT_ID = os.getenv(
+    "TG_CHAT_ID"
+)
 
 SYMBOL = "BITSTAMP:BTCUSD"
 
-# ==========================================
-# SCALPING TIMEFRAMES
-# ==========================================
+SCAN_INTERVAL = int(
+    os.getenv(
+        "SCAN_INTERVAL",
+        "600"
+    )
+)
+
+MAX_RUNS = int(
+    os.getenv(
+        "MAX_RUNS",
+        "36"
+    )
+)
+
 
 TIMEFRAMES = [
-    {"interval": "60", "label": "1H"},
-    {"interval": "15", "label": "15m"},
-    {"interval": "5", "label": "5m"},
-    {"interval": "1", "label": "1m"},
+    {
+        "interval": "60",
+        "label": "1H"
+    },
+    {
+        "interval": "15",
+        "label": "15M"
+    },
+    {
+        "interval": "5",
+        "label": "5M"
+    },
+    {
+        "interval": "1",
+        "label": "1M"
+    }
 ]
 
 
-# ==========================================
-# TELEGRAM MESSAGE
-# ==========================================
-
-def send_telegram_message(message):
+def send_telegram_message(
+    message
+):
 
     if not TG_TOKEN or not TG_CHAT_ID:
-        print("⚠️ Telegram credentials missing")
+
+        print(
+            "⚠️ Telegram secrets missing"
+        )
+
         return
 
-    url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+    url = (
+        f"https://api.telegram.org/"
+        f"bot{TG_TOKEN}/sendMessage"
+    )
 
     payload = {
         "chat_id": TG_CHAT_ID,
@@ -45,145 +82,27 @@ def send_telegram_message(message):
     }
 
     try:
-        r = requests.post(
+
+        response = requests.post(
             url,
             json=payload,
             timeout=30
         )
 
         print(
-            f"Telegram message: {r.status_code}"
+            f"Telegram: "
+            f"{response.status_code}"
         )
 
     except Exception as e:
 
         print(
-            f"❌ Telegram message error: {e}"
+            f"❌ Telegram error: {e}"
         )
 
 
-# ==========================================
-# CAPTURE TRADINGVIEW
-# ==========================================
-
-async def capture_all(browser):
-
-    results = []
-
-    session_id = os.environ.get(
-        "TV_SESSION_ID"
-    )
-
-    session_id_sign = os.environ.get(
-        "TV_SESSION_ID_SIGN"
-    )
-
-    for tf in TIMEFRAMES:
-
-        try:
-
-            print(
-                f"\n📸 Capturing {tf['label']}..."
-            )
-
-            url = (
-                f"https://www.tradingview.com/chart/"
-                f"?symbol={SYMBOL}"
-                f"&interval={tf['interval']}"
-            )
-
-            context = await browser.new_context(
-
-                viewport={
-                    "width": 1280,
-                    "height": 800
-                },
-
-                user_agent=(
-                    "Mozilla/5.0 "
-                    "(Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) "
-                    "Chrome/120.0.0.0 "
-                    "Safari/537.36"
-                )
-            )
-
-            # اختياري - لا يحتاج تسجيل دخول
-            if session_id and session_id_sign:
-
-                await context.add_cookies([
-
-                    {
-                        "name": "sessionid",
-                        "value": session_id,
-                        "domain": ".tradingview.com",
-                        "path": "/"
-                    },
-
-                    {
-                        "name": "sessionid_sign",
-                        "value": session_id_sign,
-                        "domain": ".tradingview.com",
-                        "path": "/"
-                    }
-
-                ])
-
-            page = await context.new_page()
-
-            await page.goto(
-                url,
-                wait_until="domcontentloaded",
-                timeout=60000
-            )
-
-            # انتظار تحميل الشارت
-            await page.wait_for_timeout(
-                10000
-            )
-
-            try:
-                await page.keyboard.press(
-                    "Escape"
-                )
-            except:
-                pass
-
-            screenshot = await page.screenshot(
-                type="png",
-                full_page=False
-            )
-
-            results.append(
-                (
-                    screenshot,
-                    tf["label"]
-                )
-            )
-
-            print(
-                f"✅ OK: captured {tf['label']}"
-            )
-
-            await context.close()
-
-        except Exception as e:
-
-            print(
-                f"❌ FAIL: "
-                f"{tf['label']} -> {e}"
-            )
-
-    return results
-
-
-# ==========================================
-# SEND IMAGE TO TELEGRAM
-# ==========================================
-
 def send_photo_to_telegram(
-    img_bytes,
+    image_bytes,
     label
 ):
 
@@ -197,8 +116,8 @@ def send_photo_to_telegram(
 
     files = {
         "photo": (
-            f"{label}.png",
-            img_bytes,
+            f"BTCUSD_{label}.png",
+            image_bytes,
             "image/png"
         )
     }
@@ -206,8 +125,8 @@ def send_photo_to_telegram(
     payload = {
         "chat_id": TG_CHAT_ID,
         "caption": (
-            f"BTCUSD - {label} - "
-            f"{datetime.now().strftime('%H:%M')}"
+            f"BTCUSD {label}\n"
+            f"{datetime.now().strftime('%H:%M:%S')}"
         )
     }
 
@@ -221,135 +140,230 @@ def send_photo_to_telegram(
         )
 
         print(
-            f"📤 Sent {label}: "
+            f"📤 {label}: "
             f"{response.status_code}"
         )
 
     except Exception as e:
 
         print(
-            f"❌ Telegram photo error: {e}"
+            f"❌ Photo error: {e}"
         )
 
 
-# ==========================================
-# MAIN
-# ==========================================
+async def capture_chart(
+    browser,
+    interval,
+    label
+):
 
-async def main():
-
-    print()
-    print("====================================")
-    print("🚀 BTCUSD AUTO SCALPING SYSTEM")
-    print("====================================")
-
-    print(
-        "📊 Timeframes: 1H / 15M / 5M / 1M"
+    url = (
+        "https://www.tradingview.com/chart/"
+        f"?symbol={SYMBOL}"
+        f"&interval={interval}"
     )
 
-    print(
-        "🤖 AI: Gemini"
-    )
+    context = None
 
-    print(
-        "💹 Strategy: ICT + SMC + Price Action"
-    )
+    try:
 
-    print(
-        "===================================="
-    )
+        print(
+            f"📸 Capturing {label}..."
+        )
+
+        context = (
+            await browser.new_context(
+                viewport={
+                    "width": 1280,
+                    "height": 800
+                }
+            )
+        )
+
+        page = await context.new_page()
+
+        await page.goto(
+            url,
+            wait_until="domcontentloaded",
+            timeout=60000
+        )
+
+        await page.wait_for_timeout(
+            10000
+        )
+
+        try:
+
+            await page.keyboard.press(
+                "Escape"
+            )
+
+        except:
+
+            pass
+
+        image = await page.screenshot(
+            type="png",
+            full_page=False
+        )
+
+        print(
+            f"✅ {label} captured"
+        )
+
+        return image
+
+    except Exception as e:
+
+        print(
+            f"❌ {label} capture failed:"
+        )
+
+        print(e)
+
+        return None
+
+    finally:
+
+        if context:
+
+            await context.close()
+
+
+async def capture_all():
+
+    results = []
 
     async with async_playwright() as p:
 
         browser = await p.chromium.launch(
-
             headless=True,
-
             args=[
                 "--no-sandbox",
                 "--disable-dev-shm-usage"
             ]
         )
 
-        # ==================================
-        # CAPTURE
-        # ==================================
+        try:
 
-        results = await capture_all(
-            browser
-        )
+            for tf in TIMEFRAMES:
 
-        await browser.close()
+                image = await capture_chart(
+                    browser,
+                    tf["interval"],
+                    tf["label"]
+                )
 
-    if not results:
+                if image:
 
-        print(
-            "⚠️ No images captured"
-        )
+                    results.append(
+                        (
+                            image,
+                            tf["label"]
+                        )
+                    )
 
-        send_telegram_message(
-            "⚠️ BTCUSD Scalping\n"
-            "No charts captured."
-        )
+        finally:
 
-        return
+            await browser.close()
 
-    # ==================================
-    # SEND PHOTOS TO TELEGRAM
-    # ==================================
+    return results
 
-    print(
-        "\n📤 Sending charts to Telegram..."
-    )
 
-    for img_bytes, label in results:
-
-        send_photo_to_telegram(
-            img_bytes,
-            label
-        )
-
-    # ==================================
-    # SAVE TEMPORARY IMAGES
-    # ==================================
+def save_images(
+    results
+):
 
     os.makedirs(
         "charts",
         exist_ok=True
     )
 
-    image_paths = []
+    paths = []
 
-    for img_bytes, label in results:
+    for image, label in results:
 
-        filename = (
+        path = (
             f"charts/BTCUSD_{label}.png"
         )
 
         with open(
-            filename,
+            path,
             "wb"
         ) as f:
 
-            f.write(img_bytes)
+            f.write(image)
 
-        image_paths.append(
-            filename
+        paths.append(
+            path
         )
+
+    return paths
+
+
+def run_cycle(
+    cycle
+):
+
+    print()
+    print("====================================")
+    print(
+        f"🔥 BTCUSD SCALPING CYCLE #{cycle}"
+    )
+    print(
+        datetime.now().strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    )
+    print("====================================")
+
+    results = asyncio.run(
+        capture_all()
+    )
+
+    if len(results) != 4:
+
+        message = (
+            "⚠️ BTCUSD Scalping\n\n"
+            f"Captured {len(results)}/4 charts.\n"
+            "Analysis skipped."
+        )
+
+        print(message)
+
+        send_telegram_message(
+            message
+        )
+
+        return
+
+    # Send screenshots
+    for image, label in results:
+
+        send_photo_to_telegram(
+            image,
+            label
+        )
+
+    image_paths = save_images(
+        results
+    )
 
     # ==================================
     # GEMINI
     # ==================================
 
     print()
-    print("====================================")
-    print("🤖 Sending charts to Gemini...")
-    print("====================================")
+    print(
+        "🤖 Sending 4 charts to Gemini..."
+    )
 
     try:
 
-        signal = ai_analyzer.analyze_images(
-            image_paths
+        signal = (
+            ai_analyzer.analyze_images(
+                image_paths
+            )
         )
 
     except Exception as e:
@@ -365,34 +379,17 @@ async def main():
         return
 
     # ==================================
-    # DISPLAY SIGNAL
+    # TELEGRAM SIGNAL
     # ==================================
 
-    telegram_message = (
+    message = (
         ai_analyzer.signal_to_telegram(
             signal
         )
     )
 
-    print()
-    print(
-        "========== AI SIGNAL =========="
-    )
-
-    print(
-        telegram_message
-    )
-
-    print(
-        "==============================="
-    )
-
-    # ==================================
-    # SEND AI RESULT
-    # ==================================
-
     send_telegram_message(
-        telegram_message
+        message
     )
 
     # ==================================
@@ -401,22 +398,13 @@ async def main():
 
     print()
     print(
-        "===================================="
-    )
-
-    print(
-        "🤖 Sending signal to MT5 manager..."
+        "🤖 Passing signal to Trade Manager..."
     )
 
     try:
 
-        signal_json = json.dumps(
-            signal,
-            ensure_ascii=False
-        )
-
         trade_manager.manage_trade(
-            signal_json
+            signal
         )
 
     except Exception as e:
@@ -427,7 +415,6 @@ async def main():
 
         send_telegram_message(
             "⚠️ Trade Manager error."
-
         )
 
         return
@@ -438,8 +425,71 @@ async def main():
     )
 
 
+def main():
+
+    print()
+    print("======================================")
+    print("🚀 BTCUSD AUTO SCALPING ANALYZER")
+    print("======================================")
+
+    print(
+        "Timeframes: 1H / 15M / 5M / 1M"
+    )
+
+    print(
+        "Interval:",
+        SCAN_INTERVAL,
+        "seconds"
+    )
+
+    print(
+        "Cycles:",
+        MAX_RUNS
+    )
+
+    print(
+        "======================================"
+    )
+
+    for cycle in range(
+        1,
+        MAX_RUNS + 1
+    ):
+
+        try:
+
+            run_cycle(
+                cycle
+            )
+
+        except Exception as e:
+
+            print(
+                f"❌ Cycle error: {e}"
+            )
+
+            send_telegram_message(
+                "⚠️ Unexpected bot error."
+            )
+
+        if cycle < MAX_RUNS:
+
+            print()
+            print(
+                f"⏳ Waiting "
+                f"{SCAN_INTERVAL} seconds..."
+            )
+
+            time.sleep(
+                SCAN_INTERVAL
+            )
+
+    print()
+    print(
+        "🛑 Scalping analyzer finished"
+    )
+
+
 if __name__ == "__main__":
 
-    asyncio.run(
-        main()
-        )
+    main()

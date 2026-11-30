@@ -42,21 +42,23 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
 
           # =========================
-          # AI SETTINGS
+          # AI
           # =========================
           MIN_CONFIDENCE: "70"
 
           # =========================
-          # SCALPING SETTINGS
+          # SCALPING
           # =========================
-          SCAN_INTERVAL: "600"
-          MAX_RUNS: "36"
+          # 300 = 5 دقائق
+          SCAN_INTERVAL: "300"
+
+          # 72 × 5 دقائق ≈ 6 ساعات
+          MAX_RUNS: "72"
 
           # =========================
           # TRADING
           # =========================
-          # false = تحليل فقط بدون فتح صفقات حقيقية
-          # true  = السماح بتنفيذ الصفقات
+          # تحليل فقط حاليًا
           TRADING_ENABLED: "false"
 
         run: |

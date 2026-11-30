@@ -7,9 +7,7 @@ from google import genai
 API_KEY = os.getenv("GEMINI_API_KEY")
 
 if not API_KEY:
-    raise RuntimeError("❌ GEMINI_API_KEY is missing")
-
-client = genai.Client(api_key=API_KEY)
+    raise RuntimeError("GEMINI_API_KEY is missing")
 
 
 MODEL = os.getenv(
@@ -17,27 +15,37 @@ MODEL = os.getenv(
     "gemini-3.5-flash-lite"
 )
 
+MIN_CONFIDENCE = float(
+    os.getenv("MIN_CONFIDENCE", "70")
+)
 
-SYSTEM_PROMPT = """
-You are an expert BTCUSD scalping trading analyst.
 
-Your job is to analyze multiple TradingView chart screenshots.
+client = genai.Client(
+    api_key=API_KEY
+)
 
-Use ALL of these approaches together:
 
-1. Price Action
-2. ICT
-3. Smart Money Concepts (SMC)
-4. Market Structure
-5. Liquidity
-6. Break of Structure (BOS)
-7. Change of Character (CHOCH)
-8. Liquidity Sweeps
-9. Displacement
-10. Fair Value Gaps (FVG)
-11. Order Blocks (OB)
-12. Support and Resistance
-13. Multi-timeframe confirmation
+SYSTEM_PROMPT = r"""
+You are a professional BTCUSD SCALPING analyst.
+
+Analyze the attached TradingView charts using ALL available evidence.
+
+Use:
+
+- Price Action
+- ICT
+- Smart Money Concepts
+- Market Structure
+- BOS
+- CHOCH
+- MSS
+- Liquidity
+- Liquidity Sweeps
+- Displacement
+- Fair Value Gaps
+- Order Blocks
+- Support and Resistance
+- Multi-timeframe confirmation
 
 TIMEFRAME ROLES:
 
@@ -45,7 +53,7 @@ TIMEFRAME ROLES:
 Determine the main directional bias.
 
 15M:
-Analyze structure and liquidity.
+Analyze market structure and liquidity.
 
 5M:
 Find the actual ICT/SMC setup.
@@ -53,96 +61,139 @@ Find the actual ICT/SMC setup.
 1M:
 Find the precise scalping entry.
 
-SCALPING MODEL:
-
-Look for this sequence when possible:
+EXPECTED SCALPING SEQUENCE:
 
 Liquidity Sweep
 → MSS / CHOCH
 → Displacement
-→ FVG / Order Block
+→ FVG / OB
 → Retest
 → Entry
 
-Do NOT enter simply because price is moving.
+Do NOT enter merely because price is moving.
 
-Avoid chasing candles.
+Do NOT chase large impulsive candles.
 
-Avoid weak setups.
+Do NOT invent chart information.
 
-If the setup is unclear, return WAIT.
+Do NOT use an old entry price if the market has already moved.
 
-If higher and lower timeframes strongly conflict, prefer WAIT.
+IMPORTANT ENTRY FLEXIBILITY:
 
-Risk management is extremely important.
+The ideal entry is a ZONE, not one exact price.
 
-The bot must NEVER invent a price that is not supported by the chart.
+If the setup remains valid and BTCUSD has moved only a small distance
+from the ideal entry, DO NOT automatically return WAIT.
+
+Instead, recalculate a realistic current entry.
+
+For example:
+
+Ideal entry = 58320
+Current price = 58345
+
+If the setup remains valid, BUY can still be valid.
+
+However, if price makes a large impulsive move and the trade would now
+be a late/chasing entry, return WAIT.
+
+WAIT is appropriate when:
+
+1. The setup has been invalidated.
+2. Price moved too far from the valid setup.
+3. Risk/reward is no longer acceptable.
+4. The stop would need to become excessively wide.
+5. The main target has already been reached.
+6. Higher and lower timeframes strongly conflict.
+7. There is no confirmed liquidity + structure + displacement setup.
+8. The chart does not provide enough evidence.
+
+DO NOT return WAIT simply because price moved a few points.
+
+CURRENT PRICE:
+
+Estimate the current visible BTCUSD price from the latest 1M/5M chart.
+
+The entry should represent a realistic execution area NOW.
+
+ENTRY ZONE:
+
+For BUY:
+
+entry_min < entry < entry_max
+
+For SELL:
+
+entry_min < entry < entry_max
+
+The entry zone should be reasonably close to the current market price
+when the setup is still valid.
+
+RISK MANAGEMENT:
+
+SL must invalidate the setup.
+
+TP1 should be the first realistic liquidity/structure target.
+
+TP2 should be the next realistic target.
+
+Do not choose random TP or SL values.
+
+Only return BUY or SELL when confidence is >= 70.
+
+If confidence is below 70, return WAIT.
 
 IMPORTANT:
 
 Return ONLY valid JSON.
 
-Do not use markdown.
+No markdown.
 
-Do not write explanations outside JSON.
+No explanation outside JSON.
 
-For BUY:
+BUY FORMAT:
 
 {
   "decision": "BUY",
-  "entry": number,
-  "sl": number,
-  "tp1": number,
-  "tp2": number,
-  "confidence": number,
+  "entry": 0,
+  "entry_min": 0,
+  "entry_max": 0,
+  "sl": 0,
+  "tp1": 0,
+  "tp2": 0,
+  "confidence": 0,
   "reason": "short explanation"
 }
 
-For SELL:
+SELL FORMAT:
 
 {
   "decision": "SELL",
-  "entry": number,
-  "sl": number,
-  "tp1": number,
-  "tp2": number,
-  "confidence": number,
+  "entry": 0,
+  "entry_min": 0,
+  "entry_max": 0,
+  "sl": 0,
+  "tp1": 0,
+  "tp2": 0,
+  "confidence": 0,
   "reason": "short explanation"
 }
 
-For WAIT:
+WAIT FORMAT:
 
 {
   "decision": "WAIT",
   "entry": null,
+  "entry_min": null,
+  "entry_max": null,
   "sl": null,
   "tp1": null,
   "tp2": null,
-  "confidence": number,
+  "confidence": 0,
   "reason": "short explanation"
 }
 
-CONFIDENCE:
-
-0-59 = weak
-60-69 = moderate
-70-79 = good
-80-89 = strong
-90-100 = very strong
-
-Only give BUY or SELL when confidence is at least 70.
-
-For a scalping setup, TP1 should be the first realistic target.
-
-TP2 should be the next liquidity/structure target.
-
-SL must invalidate the setup.
-
-Never place SL randomly.
-
-Never place TP randomly.
-
-Current symbol is BTCUSD.
+BTCUSD is the trading symbol.
 """
 
 
@@ -150,94 +201,214 @@ def clean_json(text):
 
     text = text.strip()
 
-    # Remove markdown fences if Gemini adds them
-    text = re.sub(r"^```json", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"^```", "", text)
-    text = re.sub(r"```$", "", text)
+    text = re.sub(
+        r"^```json\s*",
+        "",
+        text,
+        flags=re.IGNORECASE
+    )
+
+    text = re.sub(
+        r"^```\s*",
+        "",
+        text
+    )
+
+    text = re.sub(
+        r"\s*```$",
+        "",
+        text
+    )
 
     return text.strip()
+
+
+def wait_signal(reason, confidence=0):
+
+    return {
+        "decision": "WAIT",
+        "entry": None,
+        "entry_min": None,
+        "entry_max": None,
+        "sl": None,
+        "tp1": None,
+        "tp2": None,
+        "confidence": float(confidence),
+        "reason": reason
+    }
 
 
 def validate_signal(data):
 
     if not isinstance(data, dict):
-        raise ValueError("Gemini response is not a JSON object")
+        raise ValueError(
+            "Gemini response is not JSON object"
+        )
 
     decision = str(
         data.get("decision", "WAIT")
     ).upper()
 
-    if decision not in ["BUY", "SELL", "WAIT"]:
-        raise ValueError(f"Invalid decision: {decision}")
+    if decision not in [
+        "BUY",
+        "SELL",
+        "WAIT"
+    ]:
+        decision = "WAIT"
 
-    confidence = float(
-        data.get("confidence", 0)
-    )
+    try:
 
-    if confidence < 0 or confidence > 100:
-        raise ValueError("Invalid confidence")
+        confidence = float(
+            data.get(
+                "confidence",
+                0
+            )
+        )
 
-    if decision in ["BUY", "SELL"]:
+    except:
 
-        required = [
-            "entry",
-            "sl",
-            "tp1",
-            "tp2"
-        ]
+        confidence = 0
 
-        for key in required:
+    if confidence < 0:
+        confidence = 0
 
-            if data.get(key) is None:
-                raise ValueError(
-                    f"Missing {key}"
-                )
+    if confidence > 100:
+        confidence = 100
 
-            float(data[key])
+    if decision == "WAIT":
 
-        if confidence < 70:
-            print(
-                f"⚠️ Confidence {confidence} < 70"
+        return wait_signal(
+            data.get(
+                "reason",
+                "No valid setup"
+            ),
+            confidence
+        )
+
+    required = [
+        "entry",
+        "entry_min",
+        "entry_max",
+        "sl",
+        "tp1",
+        "tp2"
+    ]
+
+    for key in required:
+
+        if data.get(key) is None:
+            raise ValueError(
+                f"Missing {key}"
             )
 
-            data["decision"] = "WAIT"
+        float(data[key])
 
-            data["entry"] = None
-            data["sl"] = None
-            data["tp1"] = None
-            data["tp2"] = None
-
-    else:
-
-        data["entry"] = None
-        data["sl"] = None
-        data["tp1"] = None
-        data["tp2"] = None
-
-    data["decision"] = decision
-    data["confidence"] = confidence
-    data["reason"] = str(
-        data.get("reason", "")
+    entry = float(
+        data["entry"]
     )
 
-    return data
+    entry_min = float(
+        data["entry_min"]
+    )
+
+    entry_max = float(
+        data["entry_max"]
+    )
+
+    sl = float(
+        data["sl"]
+    )
+
+    tp1 = float(
+        data["tp1"]
+    )
+
+    tp2 = float(
+        data["tp2"]
+    )
+
+    if entry_min > entry_max:
+        entry_min, entry_max = (
+            entry_max,
+            entry_min
+        )
+
+    if not (
+        entry_min <= entry <= entry_max
+    ):
+        entry = (
+            entry_min + entry_max
+        ) / 2
+
+    # BUY sanity checks
+    if decision == "BUY":
+
+        if not (
+            sl < entry
+            and tp1 > entry
+            and tp2 > tp1
+        ):
+            raise ValueError(
+                "Invalid BUY price structure"
+            )
+
+    # SELL sanity checks
+    if decision == "SELL":
+
+        if not (
+            sl > entry
+            and tp1 < entry
+            and tp2 < tp1
+        ):
+            raise ValueError(
+                "Invalid SELL price structure"
+            )
+
+    if confidence < MIN_CONFIDENCE:
+
+        return wait_signal(
+            f"Confidence below minimum: {confidence:.0f}%",
+            confidence
+        )
+
+    return {
+        "decision": decision,
+        "entry": entry,
+        "entry_min": entry_min,
+        "entry_max": entry_max,
+        "sl": sl,
+        "tp1": tp1,
+        "tp2": tp2,
+        "confidence": confidence,
+        "reason": str(
+            data.get(
+                "reason",
+                ""
+            )
+        )
+    }
 
 
 def analyze_images(image_paths):
 
-    print("\n================================")
-    print("🤖 GEMINI BTCUSD SCALPING ANALYSIS")
-    print("================================")
+    print()
+    print("====================================")
+    print("🤖 BTCUSD SCALPING AI")
+    print("====================================")
 
     uploaded_images = []
 
     for path in image_paths:
 
         if not os.path.exists(path):
-            print(f"⚠️ Image not found: {path}")
+            print(
+                f"⚠️ Image not found: {path}"
+            )
             continue
 
-        print(f"📤 Uploading: {path}")
+        print(
+            f"📤 Uploading {path}"
+        )
 
         try:
 
@@ -257,23 +428,27 @@ def analyze_images(image_paths):
 
             print(e)
 
-    if not uploaded_images:
-        raise RuntimeError(
-            "❌ No chart images available"
+    if len(uploaded_images) < 4:
+
+        return wait_signal(
+            "Not all 4 required timeframes were available"
         )
 
     prompt = SYSTEM_PROMPT + """
 
-Analyze the attached BTCUSD charts.
+Analyze these four BTCUSD charts.
 
-The images correspond to these timeframes:
+The order is:
 
-1H
-15M
-5M
-1M
+1. 1H
+2. 15M
+3. 5M
+4. 1M
 
-Determine whether there is a valid scalping setup RIGHT NOW.
+Use the 1H for bias,
+15M for liquidity and structure,
+5M for setup confirmation,
+1M for entry refinement.
 
 Return ONLY the JSON signal.
 """
@@ -290,57 +465,66 @@ Return ONLY the JSON signal.
 
     except Exception as e:
 
-        print("❌ Gemini request failed")
+        print(
+            "❌ Gemini request failed"
+        )
+
         print(e)
 
-        return {
-            "decision": "WAIT",
-            "entry": None,
-            "sl": None,
-            "tp1": None,
-            "tp2": None,
-            "confidence": 0,
-            "reason": "Gemini request failed"
-        }
+        return wait_signal(
+            "Gemini request failed"
+        )
 
     raw = response.text
 
-    print("\n========== GEMINI RAW ==========")
+    print()
+    print("========== GEMINI RAW ==========")
     print(raw)
     print("================================")
 
     try:
 
-        cleaned = clean_json(raw)
+        cleaned = clean_json(
+            raw
+        )
 
-        data = json.loads(cleaned)
+        data = json.loads(
+            cleaned
+        )
 
-        data = validate_signal(data)
+        signal = validate_signal(
+            data
+        )
 
     except Exception as e:
 
-        print("\n❌ Invalid Gemini JSON")
+        print()
+        print(
+            "❌ Invalid Gemini JSON"
+        )
+
         print(e)
 
-        return {
-            "decision": "WAIT",
-            "entry": None,
-            "sl": None,
-            "tp1": None,
-            "tp2": None,
-            "confidence": 0,
-            "reason": "Invalid Gemini response"
-        }
+        return wait_signal(
+            "Invalid Gemini response"
+        )
 
-    print("\n========== SIGNAL ==========")
-    print(json.dumps(
-        data,
-        indent=2,
-        ensure_ascii=False
-    ))
-    print("============================")
+    print()
+    print("========== FINAL SIGNAL ==========")
 
-    return data
+    print(
+        json.dumps(
+            signal,
+            indent=2,
+            ensure_ascii=False
+        )
+    )
+
+    print(
+        "=================================="
+    )
+
+    return signal
 
 
 def signal_to_telegram(signal):
@@ -349,33 +533,43 @@ def signal_to_telegram(signal):
 
     if decision == "WAIT":
 
-        return "🟡 WAIT"
+        return (
+            "🟡 WAIT\n\n"
+            f"Confidence: "
+            f"{signal['confidence']:.0f}%\n"
+            f"Reason: "
+            f"{signal['reason']}"
+        )
 
     if decision == "BUY":
 
-        return f"""🟢 BUY
-
-Entry: {signal['entry']}
-SL: {signal['sl']}
-TP1: {signal['tp1']}
-TP2: {signal['tp2']}
-
-Reason: {signal['reason']}
-
-Confidence: {signal['confidence']}%"""
+        return (
+            "🟢 BUY\n\n"
+            f"Entry: {signal['entry']}\n"
+            f"Zone: {signal['entry_min']} - "
+            f"{signal['entry_max']}\n"
+            f"SL: {signal['sl']}\n"
+            f"TP1: {signal['tp1']}\n"
+            f"TP2: {signal['tp2']}\n\n"
+            f"Reason: {signal['reason']}\n"
+            f"Confidence: "
+            f"{signal['confidence']:.0f}%"
+        )
 
     if decision == "SELL":
 
-        return f"""🔴 SELL
-
-Entry: {signal['entry']}
-SL: {signal['sl']}
-TP1: {signal['tp1']}
-TP2: {signal['tp2']}
-
-Reason: {signal['reason']}
-
-Confidence: {signal['confidence']}%"""
+        return (
+            "🔴 SELL\n\n"
+            f"Entry: {signal['entry']}\n"
+            f"Zone: {signal['entry_min']} - "
+            f"{signal['entry_max']}\n"
+            f"SL: {signal['sl']}\n"
+            f"TP1: {signal['tp1']}\n"
+            f"TP2: {signal['tp2']}\n\n"
+            f"Reason: {signal['reason']}\n"
+            f"Confidence: "
+            f"{signal['confidence']:.0f}%"
+        )
 
     return "🟡 WAIT"
 
@@ -391,17 +585,18 @@ if __name__ == "__main__":
         )
 
         print(
-            "python ai_analyzer.py image1.png image2.png ..."
+            "python ai_analyzer.py image1.png image2.png image3.png image4.png"
         )
 
         raise SystemExit(1)
 
-    images = sys.argv[1:]
-
-    signal = analyze_images(images)
-
-    print("\n📱 TELEGRAM MESSAGE:\n")
-
-    print(
-        signal_to_telegram(signal)
+    signal = analyze_images(
+        sys.argv[1:]
     )
+
+    print()
+    print(
+        signal_to_telegram(
+            signal
+        )
+        )

@@ -1,383 +1,162 @@
 import os
 import json
-import mt5_trader
+
+TRADING_ENABLED = os.getenv("TRADING_ENABLED", "false").lower() == "true"
+MIN_CONFIDENCE = float(os.getenv("MIN_CONFIDENCE", "70"))
 
 
-TRADING_ENABLED = (
-    os.getenv(
-        "TRADING_ENABLED",
-        "false"
-    ).lower() == "true"
-)
+def normalize_signal(signal):
+    """
+    تحويل نتيجة Gemini إلى شكل موحد.
+    """
 
-MIN_CONFIDENCE = float(
-    os.getenv(
-        "MIN_CONFIDENCE",
-        "70"
-    )
-)
+    if isinstance(signal, str):
+        try:
+            signal = json.loads(signal)
+        except Exception:
+            return None
 
+    if not isinstance(signal, dict):
+        return None
 
-def parse_signal(ai_text):
+    decision = str(signal.get("decision", "WAIT")).upper()
+
+    if decision not in ["BUY", "SELL", "WAIT"]:
+        decision = "WAIT"
 
     try:
+        confidence = float(signal.get("confidence", 0))
+    except Exception:
+        confidence = 0
 
-        if isinstance(
-            ai_text,
-            dict
-        ):
-            return ai_text
+    result = {
+        "decision": decision,
+        "entry": signal.get("entry"),
+        "entry_min": signal.get("entry_min"),
+        "entry_max": signal.get("entry_max"),
+        "sl": signal.get("sl"),
+        "tp1": signal.get("tp1"),
+        "tp2": signal.get("tp2"),
+        "confidence": confidence,
+        "reason": signal.get("reason", "")
+    }
 
-        clean = (
-            ai_text
-            .replace(
-                "```json",
-                ""
-            )
-            .replace(
-                "```",
-                ""
-            )
-            .strip()
-        )
-
-        return json.loads(
-            clean
-        )
-
-    except Exception as e:
-
-        print(
-            f"❌ Signal parsing error: {e}"
-        )
-
-        return {
-            "decision": "WAIT",
-            "confidence": 0,
-            "reason": "Invalid signal"
-        }
-
-
-def validate_signal(signal):
-
-    decision = str(
-        signal.get(
-            "decision",
-            "WAIT"
-        )
-    ).upper()
-
-    if decision not in [
-        "BUY",
-        "SELL",
-        "WAIT"
-    ]:
-        return False
-
-    confidence = float(
-        signal.get(
-            "confidence",
-            0
-        )
-    )
-
-    if decision == "WAIT":
-        return True
-
-    if confidence < MIN_CONFIDENCE:
-
-        print(
-            f"🛑 Confidence too low: "
-            f"{confidence}"
-        )
-
-        return False
-
-    required = [
-        "entry",
-        "sl",
-        "tp1"
-    ]
-
-    for key in required:
-
-        if signal.get(key) is None:
-
-            print(
-                f"❌ Missing {key}"
-            )
-
-            return False
-
-    return True
+    return result
 
 
 def manage_trade(signal):
 
-    print()
+    signal = normalize_signal(signal)
+
+    if not signal:
+        print("❌ Invalid signal")
+        return
+
+    decision = signal["decision"]
+    confidence = signal["confidence"]
+
+    print("\n==============================")
+    print("TRADE MANAGER")
     print("==============================")
-    print("🤖 TRADE MANAGER")
+    print(f"Decision   : {decision}")
+    print(f"Confidence : {confidence}%")
+    print(f"Entry      : {signal['entry']}")
+    print(f"Entry Min  : {signal['entry_min']}")
+    print(f"Entry Max  : {signal['entry_max']}")
+    print(f"SL         : {signal['sl']}")
+    print(f"TP1        : {signal['tp1']}")
+    print(f"TP2        : {signal['tp2']}")
+    print(f"Reason     : {signal['reason']}")
     print("==============================")
 
-    signal = parse_signal(
-        signal
-    )
-
-    decision = str(
-        signal.get(
-            "decision",
-            "WAIT"
-        )
-    ).upper()
-
-    confidence = float(
-        signal.get(
-            "confidence",
-            0
-        )
-    )
-
-    print(
-        f"Decision   : {decision}"
-    )
-
-    print(
-        f"Confidence : {confidence}%"
-    )
-
-    print(
-        f"Entry      : {signal.get('entry')}"
-    )
-
-    print(
-        f"Entry Zone : "
-        f"{signal.get('entry_min')} - "
-        f"{signal.get('entry_max')}"
-    )
-
-    print(
-        f"SL         : {signal.get('sl')}"
-    )
-
-    print(
-        f"TP1        : {signal.get('tp1')}"
-    )
-
-    print(
-        f"TP2        : {signal.get('tp2')}"
-    )
-
-    print(
-        f"Reason     : "
-        f"{signal.get('reason')}"
-    )
-
-    if not validate_signal(
-        signal
-    ):
-
-        print(
-            "🛑 Signal rejected"
-        )
-
-        return False
-
-    # =================================
     # WAIT
-    # =================================
-
     if decision == "WAIT":
+        print("⏳ WAIT - no trade")
+        return
 
+    # Confidence filter
+    if confidence < MIN_CONFIDENCE:
         print(
-            "🟡 WAIT - no trade"
+            f"⚠️ Confidence {confidence}% "
+            f"is below minimum {MIN_CONFIDENCE}%"
         )
+        print("⏳ No trade")
+        return
 
-        return True
-
-    # =================================
-    # ANALYSIS-ONLY MODE
-    # =================================
+    # ==========================================
+    # ANALYSIS ONLY MODE
+    # ==========================================
 
     if not TRADING_ENABLED:
 
-        print()
-        print(
-            "🟡 TRADING DISABLED"
-        )
+        print("\n📊 ANALYSIS MODE")
+        print("🚫 Real trading is disabled")
+        print("\nThis trade WOULD be executed:")
 
-        print(
-            f"Would execute: {decision}"
-        )
+        if decision == "BUY":
+            print("🟢 BUY")
 
-        print(
-            "No real order was sent."
-        )
+        elif decision == "SELL":
+            print("🔴 SELL")
 
-        return True
+        print(f"Entry : {signal['entry']}")
+        print(f"SL    : {signal['sl']}")
+        print(f"TP1   : {signal['tp1']}")
+        print(f"TP2   : {signal['tp2']}")
+        print(f"Confidence : {confidence}%")
 
-    # =================================
-    # MT5
-    # =================================
+        return
+
+    # ==========================================
+    # REAL TRADING
+    # ==========================================
+
+    print("⚠️ TRADING_ENABLED=true")
+
+    try:
+        import mt5_trader
+
+    except Exception as e:
+        print("❌ Could not load MT5")
+        print(f"Error: {e}")
+        return
 
     try:
 
-        positions = (
-            mt5_trader.get_bot_positions()
-        )
+        if not mt5_trader.initialize_mt5():
+            print("❌ MT5 initialization failed")
+            return
+
+        if decision == "BUY":
+
+            print("🟢 Opening BUY")
+
+            result = mt5_trader.open_buy(
+                sl=signal["sl"],
+                tp=signal["tp2"]
+            )
+
+            print(f"MT5 result: {result}")
+
+        elif decision == "SELL":
+
+            print("🔴 Opening SELL")
+
+            result = mt5_trader.open_sell(
+                sl=signal["sl"],
+                tp=signal["tp2"]
+            )
+
+            print(f"MT5 result: {result}")
 
     except Exception as e:
 
-        print(
-            f"❌ Cannot read MT5 positions: {e}"
-        )
+        print("❌ Trade execution error:")
+        print(e)
 
-        return False
+    finally:
 
-    buy_positions = [
-        p
-        for p in positions
-        if p.type ==
-        mt5_trader.mt5.POSITION_TYPE_BUY
-    ]
-
-    sell_positions = [
-        p
-        for p in positions
-        if p.type ==
-        mt5_trader.mt5.POSITION_TYPE_SELL
-    ]
-
-    # =================================
-    # BUY
-    # =================================
-
-    if decision == "BUY":
-
-        if buy_positions:
-
-            print(
-                "🟢 BUY already exists"
-            )
-
-            return True
-
-        if sell_positions:
-
-            print(
-                "🔄 Closing SELL first..."
-            )
-
-            if not (
-                mt5_trader
-                .close_all_bot_positions()
-            ):
-
-                print(
-                    "❌ Failed closing SELL"
-                )
-
-                return False
-
-        print(
-            "🚀 Opening BUY..."
-        )
-
-        result = (
-            mt5_trader.open_buy(
-                sl=float(
-                    signal["sl"]
-                ),
-                tp=float(
-                    signal["tp1"]
-                )
-            )
-        )
-
-        if result:
-
-            print(
-                "✅ BUY opened"
-            )
-
-            return True
-
-        print(
-            "❌ BUY failed"
-        )
-
-        return False
-
-    # =================================
-    # SELL
-    # =================================
-
-    if decision == "SELL":
-
-        if sell_positions:
-
-            print(
-                "🔴 SELL already exists"
-            )
-
-            return True
-
-        if buy_positions:
-
-            print(
-                "🔄 Closing BUY first..."
-            )
-
-            if not (
-                mt5_trader
-                .close_all_bot_positions()
-            ):
-
-                print(
-                    "❌ Failed closing BUY"
-                )
-
-                return False
-
-        print(
-            "🚀 Opening SELL..."
-        )
-
-        result = (
-            mt5_trader.open_sell(
-                sl=float(
-                    signal["sl"]
-                ),
-                tp=float(
-                    signal["tp1"]
-                )
-            )
-        )
-
-        if result:
-
-            print(
-                "✅ SELL opened"
-            )
-
-            return True
-
-        print(
-            "❌ SELL failed"
-        )
-
-        return False
-
-    return False
-
-
-if __name__ == "__main__":
-
-    test = {
-        "decision": "WAIT",
-        "confidence": 80,
-        "reason": "Testing only"
-    }
-
-    manage_trade(
-        test
-    )
+        try:
+            mt5_trader.shutdown()
+        except Exception:
+            pass

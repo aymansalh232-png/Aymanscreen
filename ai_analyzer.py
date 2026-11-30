@@ -1,6 +1,8 @@
 import os
 import json
 import re
+import time
+
 from google import genai
 
 
@@ -15,8 +17,20 @@ MODEL = os.getenv(
     "gemini-3.5-flash-lite"
 )
 
+
 MIN_CONFIDENCE = float(
     os.getenv("MIN_CONFIDENCE", "70")
+)
+
+
+# عدد محاولات Gemini عند 429 / 503
+MAX_RETRIES = int(
+    os.getenv("GEMINI_MAX_RETRIES", "3")
+)
+
+# زمن الانتظار الأساسي
+RETRY_BASE_DELAY = int(
+    os.getenv("GEMINI_RETRY_DELAY", "15")
 )
 
 
@@ -328,6 +342,7 @@ def validate_signal(data):
     )
 
     if entry_min > entry_max:
+
         entry_min, entry_max = (
             entry_max,
             entry_min
@@ -336,11 +351,13 @@ def validate_signal(data):
     if not (
         entry_min <= entry <= entry_max
     ):
+
         entry = (
             entry_min + entry_max
         ) / 2
 
     # BUY sanity checks
+
     if decision == "BUY":
 
         if not (
@@ -348,11 +365,13 @@ def validate_signal(data):
             and tp1 > entry
             and tp2 > tp1
         ):
+
             raise ValueError(
                 "Invalid BUY price structure"
             )
 
     # SELL sanity checks
+
     if decision == "SELL":
 
         if not (
@@ -360,6 +379,7 @@ def validate_signal(data):
             and tp1 < entry
             and tp2 < tp1
         ):
+
             raise ValueError(
                 "Invalid SELL price structure"
             )
@@ -389,6 +409,92 @@ def validate_signal(data):
     }
 
 
+def is_retryable_error(error):
+
+    error_text = str(error).lower()
+
+    retry_codes = [
+        "429",
+        "503",
+        "resource exhausted",
+        "service unavailable",
+        "unavailable",
+        "rate limit",
+        "temporarily unavailable",
+        "too many requests"
+    ]
+
+    for code in retry_codes:
+
+        if code in error_text:
+            return True
+
+    return False
+
+
+def generate_with_retry(prompt, uploaded_images):
+
+    last_error = None
+
+    for attempt in range(
+        1,
+        MAX_RETRIES + 1
+    ):
+
+        try:
+
+            print()
+            print(
+                f"🤖 Gemini attempt "
+                f"{attempt}/{MAX_RETRIES}"
+            )
+
+            response = client.models.generate_content(
+                model=MODEL,
+                contents=[
+                    prompt,
+                    *uploaded_images
+                ]
+            )
+
+            return response
+
+        except Exception as e:
+
+            last_error = e
+
+            print()
+            print(
+                f"❌ Gemini request failed "
+                f"(attempt {attempt}/{MAX_RETRIES})"
+            )
+
+            print(e)
+
+            if not is_retryable_error(e):
+
+                print(
+                    "⚠️ Non-retryable Gemini error"
+                )
+
+                break
+
+            if attempt < MAX_RETRIES:
+
+                delay = RETRY_BASE_DELAY * (
+                    2 ** (attempt - 1)
+                )
+
+                print(
+                    f"⏳ Retrying in "
+                    f"{delay} seconds..."
+                )
+
+                time.sleep(delay)
+
+    raise last_error
+
+
 def analyze_images(image_paths):
 
     print()
@@ -401,9 +507,11 @@ def analyze_images(image_paths):
     for path in image_paths:
 
         if not os.path.exists(path):
+
             print(
                 f"⚠️ Image not found: {path}"
             )
+
             continue
 
         print(
@@ -455,24 +563,22 @@ Return ONLY the JSON signal.
 
     try:
 
-        response = client.models.generate_content(
-            model=MODEL,
-            contents=[
-                prompt,
-                *uploaded_images
-            ]
+        response = generate_with_retry(
+            prompt,
+            uploaded_images
         )
 
     except Exception as e:
 
+        print()
         print(
-            "❌ Gemini request failed"
+            "❌ Gemini failed after all retries"
         )
 
         print(e)
 
         return wait_signal(
-            "Gemini request failed"
+            "Gemini temporarily unavailable after retries"
         )
 
     raw = response.text
@@ -595,6 +701,7 @@ if __name__ == "__main__":
     )
 
     print()
+
     print(
         signal_to_telegram(
             signal

@@ -1,6 +1,7 @@
 import os
 import base64
 import requests
+import time
 
 
 # =========================================================
@@ -9,7 +10,8 @@ import requests
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-MODEL = "gemini-2.5-flash"
+# نموذج حديث بدل gemini-2.5-flash
+MODEL = "gemini-3.5-flash-lite"
 
 GEMINI_URL = (
     "https://generativelanguage.googleapis.com/v1beta/"
@@ -22,7 +24,8 @@ GEMINI_URL = (
 # =========================================================
 
 ANALYSIS_PROMPT = """
-أنت محلل محترف ومتقدم للأسواق المالية ومتخصص في:
+
+أنت محلل مالي محترف ومتقدم ومتخصص في:
 
 ICT
 SMC
@@ -30,7 +33,7 @@ Price Action
 Classical Technical Analysis
 Multi-Timeframe Analysis
 
-أمامك خمس صور لنفس سوق BTCUSD، مرتبة كالتالي:
+أمامك خمس صور لنفس سوق BTCUSD:
 
 1D
 4H
@@ -38,287 +41,265 @@ Multi-Timeframe Analysis
 15M
 5M
 
-مهمتك ليست تحليل كل صورة بشكل منفصل فقط.
+مهمتك إنشاء تحليل واحد متكامل يربط جميع الفريمات.
 
-يجب أن تربط الفريمات الخمسة مع بعضها وتخرج بتحليل واحد متكامل.
+لا تحلل كل صورة كأنها سوق منفصل.
 
-==================================================
-أولوية الفريمات
-==================================================
-
-1D:
-الاتجاه والهيكل العام والسيولة الرئيسية.
-
-4H:
-الهيكل الرئيسي والمناطق المؤسسية المهمة.
-
-1H:
-المناطق المهمة وتطور الهيكل المتوسط.
-
-15M:
-التأكيد والتحول في الهيكل.
-
-5M:
-التوقيت والسلوك قصير المدى.
-
-الفريمات الكبيرة لها أولوية على الفريمات الصغيرة.
+الفريمات الكبيرة تحدد السياق العام،
+والفريمات الصغيرة تستخدم للتأكيد والتوقيت.
 
 ==================================================
-ICT
+1. MULTI-TIMEFRAME
+==================================================
+
+حلل بالترتيب:
+
+1D
+4H
+1H
+15M
+5M
+
+أعطِ أولوية للفريمات الكبيرة.
+
+حدد:
+
+- الاتجاه العام
+- Market Structure
+- HH
+- HL
+- LH
+- LL
+- BOS
+- CHoCH
+- مناطق السيولة
+- مناطق الانعكاس المحتملة
+
+إذا كانت الفريمات الصغيرة تعارض الفريمات الكبيرة،
+حدد هل هي:
+
+تصحيح
+
+أم
+
+تغيير اتجاه حقيقي.
+
+==================================================
+2. ICT
 ==================================================
 
 ابحث عندما تكون واضحة في الصور عن:
 
-- Market Structure
-- BOS
-- CHoCH
-- Liquidity
-- Buy Side Liquidity
-- Sell Side Liquidity
-- Liquidity Sweep
-- Stop Hunt
-- Fair Value Gap
-- Imbalance
-- Order Block
-- Breaker Block
-- Mitigation
-- Displacement
-- Premium
-- Discount
-- Dealing Range
+Market Structure
+BOS
+CHoCH
+Liquidity
+Buy Side Liquidity
+Sell Side Liquidity
+Liquidity Sweep
+Stop Hunt
+Fair Value Gap
+Imbalance
+Order Block
+Breaker Block
+Mitigation
+Displacement
+Premium
+Discount
+Dealing Range
 
-لا تفترض وجود عنصر إذا لم يكن واضحًا من الرسم.
-
-==================================================
-SMC
-==================================================
-
-حلل:
-
-- اتجاه الهيكل
-- Higher High
-- Higher Low
-- Lower High
-- Lower Low
-- BOS
-- CHoCH
-- Order Blocks
-- FVG
-- Liquidity
-- Supply / Demand
-- مناطق الاهتمام المؤسسية
+لا تفترض وجود أي عنصر إذا لم يكن واضحًا.
 
 ==================================================
-CLASSICAL ANALYSIS
+3. SMC
 ==================================================
 
 حلل:
 
-- الاتجاه
-- Support
-- Resistance
-- Breakout
-- Breakdown
-- Retest
-- Rejection
-- Consolidation
-- Range
-- Candlestick behavior
-- Momentum
-- Trend channels إذا كانت واضحة
+Higher High
+Higher Low
+Lower High
+Lower Low
+BOS
+CHoCH
+Order Blocks
+FVG
+Liquidity
+Supply
+Demand
+Institutional Areas
+
+اذكر أقوى مناطق SMC الظاهرة.
+
+==================================================
+4. CLASSICAL ANALYSIS
+==================================================
+
+حلل:
+
+Trend
+Support
+Resistance
+Breakout
+Breakdown
+Retest
+Rejection
+Consolidation
+Range
+Momentum
+Candlestick behavior
+Trend channel إذا كان واضحًا
+
+==================================================
+5. PRICE ACTION
+==================================================
+
+حلل:
+
+- قوة الشموع
+- الرفض
+- الاختراق
+- الكسر
+- إعادة الاختبار
+- الزخم
 - القمم والقيعان
+- سلوك السعر حول السيولة
 
 ==================================================
-MULTI-TIMEFRAME
+6. BULLISH SCENARIO
 ==================================================
 
-اربط:
+اشرح السيناريو الصاعد.
 
-1D → 4H → 1H → 15M → 5M
+حدد ما الذي يجب أن يحدث حتى يصبح BUY منطقيًا.
 
-مثال:
-
-إذا كان 1D و4H هابطين ولكن 15M و5M صاعدين،
-لا تعتبر ذلك تلقائيًا إشارة شراء.
-
-حدد هل الصعود على الفريمات الصغيرة:
-- اتجاه جديد
-أم
-- مجرد تصحيح داخل الاتجاه الأكبر.
-
-ابحث عن هذا النوع من العلاقات.
+لا تعتبر وجود شمعة صاعدة وحدها سببًا للشراء.
 
 ==================================================
-الأسعار
+7. BEARISH SCENARIO
 ==================================================
 
-ممنوع اختراع سعر غير واضح في الصور.
+اشرح السيناريو الهابط.
 
-إذا كان السعر أو المستوى غير مقروء بوضوح:
-
-اكتب:
-"غير واضح من الصورة"
-
-ولا تخمن الرقم.
+حدد ما الذي يجب أن يحدث حتى يصبح SELL منطقيًا.
 
 ==================================================
-السيناريوهات
+8. BEST SCENARIO
 ==================================================
-
-أنشئ:
-
-1. Bullish Scenario
-2. Bearish Scenario
-
-ثم قارن بينهما.
-
-حدد السيناريو الذي لديه أقوى توافق.
-
-إذا لم توجد أفضلية واضحة:
-
-WAIT
-
-ولا تجبر نفسك على BUY أو SELL.
-
-==================================================
-المخرجات
-==================================================
-
-اكتب التحليل باللغة العربية وبشكل احترافي.
-
-استخدم هذا التنسيق:
-
-━━━━━━━━━━━━━━━━━━━━
-🧠 BTCUSD MULTI-TIMEFRAME
-━━━━━━━━━━━━━━━━━━━━
-
-📊 1. الاتجاه العام
-
-1D:
-4H:
-1H:
-15M:
-5M:
-
-━━━━━━━━━━━━━━━━━━━━
-🏦 2. ICT
-━━━━━━━━━━━━━━━━━━━━
-
-Market Structure:
-Liquidity:
-Liquidity Sweep:
-BOS:
-CHoCH:
-FVG:
-Order Block:
-Displacement:
-Premium / Discount:
-
-━━━━━━━━━━━━━━━━━━━━
-🏛 3. SMC
-━━━━━━━━━━━━━━━━━━━━
-
-اذكر أقوى إشارات SMC الموجودة.
-
-━━━━━━━━━━━━━━━━━━━━
-📐 4. CLASSICAL ANALYSIS
-━━━━━━━━━━━━━━━━━━━━
-
-Trend:
-Support:
-Resistance:
-Breakout / Breakdown:
-Retest:
-Candlestick behavior:
-
-━━━━━━━━━━━━━━━━━━━━
-🔗 5. MULTI-TIMEFRAME CONFLUENCE
-━━━━━━━━━━━━━━━━━━━━
-
-اشرح بالتفصيل كيف ترتبط الفريمات الخمسة.
-
-━━━━━━━━━━━━━━━━━━━━
-🟢 6. BULLISH SCENARIO
-━━━━━━━━━━━━━━━━━━━━
-
-اشرح ماذا يجب أن يحدث حتى يصبح السيناريو الصاعد قويًا.
-
-━━━━━━━━━━━━━━━━━━━━
-🔴 7. BEARISH SCENARIO
-━━━━━━━━━━━━━━━━━━━━
-
-اشرح ماذا يجب أن يحدث حتى يصبح السيناريو الهابط قويًا.
-
-━━━━━━━━━━━━━━━━━━━━
-🎯 8. BEST SCENARIO
-━━━━━━━━━━━━━━━━━━━━
 
 اختر:
 
 BUY
+
 SELL
+
 WAIT
 
-ثم اشرح السبب.
-
-━━━━━━━━━━━━━━━━━━━━
-📍 9. ENTRY LOGIC
-━━━━━━━━━━━━━━━━━━━━
-
-لا تعطِ دخولًا عشوائيًا.
-
-اشرح شروط تأكيد الدخول.
-
-━━━━━━━━━━━━━━━━━━━━
-🛑 10. INVALIDATION
-━━━━━━━━━━━━━━━━━━━━
-
-ما الذي يلغي السيناريو المفضل؟
-
-━━━━━━━━━━━━━━━━━━━━
-🎯 11. TARGET AREAS
-━━━━━━━━━━━━━━━━━━━━
-
-حدد المناطق المستهدفة إذا كانت واضحة من الرسم.
-
-━━━━━━━━━━━━━━━━━━━━
-🔥 12. CONFLUENCE SCORE
-━━━━━━━━━━━━━━━━━━━━
-
-أعطِ درجة من 0 إلى 100.
-
-الدرجة يجب أن تعتمد على توافق:
+يجب أن يكون الاختيار مبنيًا على توافق:
 
 ICT
 +
 SMC
++
+Price Action
 +
 Classical
 +
 Multi-Timeframe
 
-━━━━━━━━━━━━━━━━━━━━
-⚠️ 13. RISKS
-━━━━━━━━━━━━━━━━━━━━
+إذا لم توجد أفضلية واضحة:
 
-اذكر أهم المخاطر والتعارضات الموجودة.
+WAIT
 
-━━━━━━━━━━━━━━━━━━━━
-🧠 14. FINAL VERDICT
-━━━━━━━━━━━━━━━━━━━━
+==================================================
+9. ENTRY LOGIC
+==================================================
 
-خلاصة احترافية قصيرة.
+لا تعطِ دخولًا عشوائيًا.
 
-مهم:
+اشرح شروط تأكيد الدخول.
 
-لا تقدم ضمانًا للنتيجة المستقبلية.
-لا تخترع معلومات غير موجودة في الصور.
-إذا كانت البيانات غير كافية، قل بوضوح إن البيانات غير كافية.
+مثال:
+
+Liquidity sweep
++
+Displacement
++
+BOS / CHoCH
++
+Retest
++
+MTF confirmation
+
+لكن لا تفترض تحققها إذا لم تظهر في الصور.
+
+==================================================
+10. INVALIDATION
+==================================================
+
+ما الذي يلغي السيناريو المفضل؟
+
+==================================================
+11. TARGET AREAS
+==================================================
+
+حدد مناطق الأهداف إذا كانت واضحة.
+
+لا تخترع أسعارًا.
+
+إذا لم يكن السعر واضحًا:
+
+"غير واضح من الصورة"
+
+==================================================
+12. CONFLUENCE SCORE
+==================================================
+
+أعطِ درجة من:
+
+0 إلى 100
+
+وتكون مبنية على:
+
+ICT
+SMC
+Price Action
+Classical
+Multi-Timeframe
+
+==================================================
+13. RISK
+==================================================
+
+اذكر:
+
+- التعارض بين الفريمات
+- ضعف الإشارة
+- احتمال fake breakout
+- مناطق السيولة
+- الأخبار أو المخاطر الظاهرة إن وجدت
+
+==================================================
+14. FINAL VERDICT
+==================================================
+
+أعطِ خلاصة قصيرة وواضحة.
+
+ممنوع اختراع بيانات غير موجودة في الصور.
+
+ممنوع ضمان نتيجة الصفقة.
+
+إذا كانت الصور غير كافية، قل بوضوح:
+
+"البيانات غير كافية للتحليل".
+
+اكتب باللغة العربية.
+
 """
 
 
 # =========================================================
-# IMAGE ENCODING
+# IMAGE → BASE64
 # =========================================================
 
 def image_to_base64(image_bytes):
@@ -329,99 +310,183 @@ def image_to_base64(image_bytes):
 
 
 # =========================================================
-# GEMINI ANALYSIS
+# ANALYZE CHARTS
 # =========================================================
 
 def analyze_charts(images):
 
     if not GEMINI_API_KEY:
+
         print("❌ GEMINI_API_KEY is missing")
+
         return None
 
+
     if not images:
+
         print("❌ No chart images available")
+
         return None
+
+
+    print()
+    print("=" * 60)
+    print("🧠 GEMINI START")
+    print("=" * 60)
+
+    print(f"Model: {MODEL}")
+    print(f"Charts received: {len(images)}")
 
     parts = []
 
-    # التعليمات
+
+    # =====================================================
+    # PROMPT
+    # =====================================================
+
     parts.append({
         "text": ANALYSIS_PROMPT
     })
 
-    # الصور بالترتيب
+
+    # =====================================================
+    # ADD ALL IMAGES
+    # =====================================================
+
     for timeframe, image_bytes in images:
 
-        parts.append({
-            "text": (
-                f"\n\n"
-                f"==============================\n"
-                f"TIMEFRAME: {timeframe}\n"
-                f"=============================="
-            )
-        })
+        print(f"🖼️ Adding {timeframe} chart...")
 
         parts.append({
+
+            "text": (
+                "\n\n"
+                "====================================\n"
+                f"TIMEFRAME: {timeframe}\n"
+                "===================================="
+            )
+
+        })
+
+
+        parts.append({
+
             "inline_data": {
+
                 "mime_type": "image/png",
+
                 "data": image_to_base64(
                     image_bytes
                 )
+
             }
+
         })
 
+
+    # =====================================================
+    # FINAL INSTRUCTION
+    # =====================================================
+
     parts.append({
+
         "text": """
+
 ابدأ التحليل الآن.
 
-تذكر:
-هذه خمس صور لنفس السوق ويجب ربطها معًا.
+هذه الصور الخمس لنفس BTCUSD.
 
-لا تحلل الفريمات كأنها أسواق منفصلة.
-الفريمات الكبيرة تحدد السياق،
-والفريمات الصغيرة تستخدم للتأكيد والتوقيت.
+يجب ربط:
+
+1D → 4H → 1H → 15M → 5M
+
+الفريمات الكبيرة تحدد الاتجاه والسياق.
+
+الفريمات الصغيرة تستخدم للتأكيد والتوقيت.
+
+لا تخترع أسعارًا أو مناطق غير واضحة.
+
+إذا لم توجد فرصة واضحة اختر WAIT.
+
 """
+
     })
 
+
+    # =====================================================
+    # REQUEST
+    # =====================================================
+
     payload = {
+
         "contents": [
+
             {
+
                 "role": "user",
+
                 "parts": parts
+
             }
+
         ],
+
         "generationConfig": {
+
             "temperature": 0.15,
+
             "maxOutputTokens": 7000
+
         }
+
     }
+
 
     headers = {
+
         "Content-Type": "application/json",
+
         "x-goog-api-key": GEMINI_API_KEY
+
     }
 
-    # ثلاث محاولات
+
+    # =====================================================
+    # RETRY
+    # =====================================================
+
     for attempt in range(1, 4):
 
+        print()
         print(
-            f"🧠 Gemini analysis "
-            f"attempt {attempt}/3..."
+            f"🧠 Gemini request "
+            f"{attempt}/3"
         )
 
         try:
 
             response = requests.post(
+
                 GEMINI_URL,
+
                 headers=headers,
+
                 json=payload,
+
                 timeout=180
+
             )
+
 
             print(
                 f"Gemini HTTP: "
                 f"{response.status_code}"
             )
+
+
+            # =================================================
+            # SUCCESS
+            # =================================================
 
             if response.status_code == 200:
 
@@ -432,7 +497,9 @@ def analyze_charts(images):
                     []
                 )
 
+
                 if not candidates:
+
                     print(
                         "❌ Gemini returned no candidates"
                     )
@@ -444,57 +511,190 @@ def analyze_charts(images):
                         {}
                     )
 
+
                     response_parts = content.get(
                         "parts",
                         []
                     )
 
+
                     result = "\n".join(
-                        part.get("text", "")
+
+                        part.get(
+                            "text",
+                            ""
+                        )
+
                         for part in response_parts
+
                         if part.get("text")
+
                     )
+
 
                     if result.strip():
 
-                        print(
-                            "✅ Gemini analysis received"
-                        )
+                        print()
+                        print("=" * 60)
+                        print("✅ GEMINI ANALYSIS RECEIVED")
+                        print("=" * 60)
 
                         return result
+
 
                     print(
                         "❌ Gemini response was empty"
                     )
 
+
+            # =================================================
+            # ERROR
+            # =================================================
+
             else:
 
-                print(
-                    "❌ Gemini API error:"
-                )
+                print()
+                print("❌ GEMINI API ERROR")
+                print("-" * 60)
 
                 print(
-                    response.text[:3000]
+                    response.text[:5000]
                 )
+
+                print("-" * 60)
+
+
+                # 429 = quota
+                # 503 = temporary overload
+
+                if response.status_code == 429:
+
+                    print(
+                        "⚠️ Gemini quota/rate limit reached."
+                    )
+
+                    if attempt < 3:
+
+                        print(
+                            "⏳ Waiting 30 seconds..."
+                        )
+
+                        time.sleep(30)
+
+
+                elif response.status_code == 503:
+
+                    print(
+                        "⚠️ Gemini service temporarily unavailable."
+                    )
+
+                    if attempt < 3:
+
+                        print(
+                            "⏳ Waiting 20 seconds..."
+                        )
+
+                        time.sleep(20)
+
+
+                elif response.status_code == 404:
+
+                    print()
+                    print(
+                        "❌ MODEL NOT FOUND / 404"
+                    )
+
+                    print(
+                        f"Requested model: {MODEL}"
+                    )
+
+                    print(
+                        "Check Gemini model availability "
+                        "for this project."
+                    )
+
+                    # 404 غالبًا لن يتغير بإعادة المحاولة
+                    break
+
+
+                elif response.status_code == 400:
+
+                    print(
+                        "❌ BAD REQUEST"
+                    )
+
+                    # لا نكرر نفس الطلب
+                    break
+
+
+                elif response.status_code == 401:
+
+                    print(
+                        "❌ API KEY INVALID / UNAUTHORIZED"
+                    )
+
+                    break
+
+
+                elif response.status_code == 403:
+
+                    print(
+                        "❌ API ACCESS FORBIDDEN"
+                    )
+
+                    print(
+                        "The project may not have "
+                        "Gemini API Free Tier access."
+                    )
+
+                    break
+
+
+                else:
+
+                    if attempt < 3:
+
+                        print(
+                            "⏳ Waiting 10 seconds..."
+                        )
+
+                        time.sleep(10)
+
+
+        except requests.exceptions.Timeout:
+
+            print(
+                "❌ Gemini request timed out"
+            )
+
+            if attempt < 3:
+
+                print(
+                    "⏳ Waiting 15 seconds..."
+                )
+
+                time.sleep(15)
+
 
         except Exception as e:
 
+            print()
             print(
-                f"❌ Gemini request error: {e}"
+                "❌ Gemini request exception:"
             )
 
-        if attempt < 3:
-
-            import time
-
             print(
-                "⏳ Waiting before retry..."
+                str(e)
             )
 
-            time.sleep(8)
+            if attempt < 3:
 
-    print(
-        "🚫 Gemini analysis failed"
-    )
+                time.sleep(10)
+
+
+    print()
+    print("=" * 60)
+    print("🚫 GEMINI ANALYSIS FAILED")
+    print("=" * 60)
 
     return None

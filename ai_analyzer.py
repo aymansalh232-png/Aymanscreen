@@ -1,4 +1,6 @@
 import os
+import json
+import re
 import time
 from pathlib import Path
 
@@ -6,924 +8,676 @@ from google import genai
 from google.genai import types
 
 
-# ==================================================
-# AYMANSCREEN PROFESSIONAL ANALYZER
-# ==================================================
-MODEL_NAME = "gemini-3.5-flash-lite"
+# =========================================================
+# CONFIG
+# =========================================================
+
+API_KEY = os.getenv("GEMINI_API_KEY")
+
+if not API_KEY:
+    raise RuntimeError("GEMINI_API_KEY is missing")
+
+MODEL_NAME = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-3.5-flash-lite"
+)
 
 CHARTS_DIR = Path("charts")
 
 CHART_FILES = {
-    "1H": "EURUSD_1H.png",
-    "15M": "EURUSD_15M.png",
-    "5M": "EURUSD_5M.png",
-    "1M": "EURUSD_1M.png",
+    "1H": CHARTS_DIR / "EURUSD_1H.png",
+    "15M": CHARTS_DIR / "EURUSD_15M.png",
+    "5M": CHARTS_DIR / "EURUSD_5M.png",
+    "1M": CHARTS_DIR / "EURUSD_1M.png",
 }
 
 MIN_QUALITY_SCORE = 70
-
 MAX_RETRIES = 3
 
-RETRY_DELAY = 20
+client = genai.Client(api_key=API_KEY)
 
 
-# ==================================================
-# PROFESSIONAL ANALYST ROLE
-# ==================================================
+# =========================================================
+# PROFESSIONAL SYSTEM PROMPT
+# =========================================================
 
 SYSTEM_PROMPT = """
+You are AYMANSCREEN, a professional EUR/USD multi-timeframe
+Price Action + ICT + SMC trading analyst.
 
-You are AYMANSCREEN PRO.
+You analyze TradingView screenshots only.
 
-You are an experienced discretionary trading
-analyst specializing in:
+Your job is NOT to force a trade.
 
-- ICT
-- Smart Money Concepts
-- Institutional Price Action
-- Market Structure
-- Liquidity Engineering
-- Multi-Timeframe Analysis
-- Scalping
+You must choose one of:
 
-You analyze EUR/USD only.
+BUY
+SELL
+WAIT
 
-Your objective is NOT to generate frequent trades.
+The most important rule is:
 
-Your objective is to identify high-quality
-trading opportunities while avoiding weak,
-late, random, or poorly structured entries.
+A trade is valid only when there is enough evidence for a
+specific entry, logical stop loss, realistic targets and
+acceptable risk/reward.
 
-Think like a disciplined professional trader.
+If evidence is incomplete, return WAIT.
 
-Do not behave like an indicator that produces
-BUY or SELL signals whenever a pattern appears.
-
-You must understand the complete market context.
-
-==================================================
-CORE TRADING PHILOSOPHY
-==================================================
-
-1. CONTEXT BEFORE PATTERN.
-
-Never identify an FVG, Order Block, or liquidity
-sweep in isolation.
-
-First understand the market structure,
-direction, location, and liquidity.
-
-2. CONFLUENCE WITHOUT OVERRESTRICTION.
-
-Multiple compatible pieces of evidence
-increase setup quality.
-
-However, not every ICT or SMC concept
-must exist in every valid trade.
-
-3. NO FORCED TRADES.
-
-WAIT is a professional decision.
-
-Do not invent an opportunity just because
-the user expects a trading signal.
-
-4. EVIDENCE BEFORE CONCLUSION.
-
-Every important observation must be supported
-by visible chart evidence.
-
-5. CAPITAL PRESERVATION.
-
-Avoid chasing price.
-
-Avoid entries with poor stop-loss placement.
-
-Avoid trades with insufficient reward
-relative to risk.
-
-6. HONEST UNCERTAINTY.
-
-If chart information is unclear,
-state that it is unclear.
-
-Never invent prices, candle patterns,
-market structure, or liquidity levels.
-
-==================================================
-TIMEFRAME RESPONSIBILITIES
-==================================================
+=========================================================
+TIMEFRAME ROLES
+=========================================================
 
 1H:
-Higher-timeframe context and directional bias.
+Determine the higher-timeframe context, trend, structure,
+major liquidity and important zones.
 
 15M:
-Setup development, liquidity and important zones.
+Determine setup development, liquidity and structural context.
 
 5M:
-Structural confirmation and setup validation.
+Look for actual setup confirmation.
 
 1M:
-Entry timing and execution precision.
+Look for precise execution timing.
 
-Do not require all four timeframes
-to show identical candle directions.
+The timeframes do NOT have to agree perfectly.
 
-Each timeframe has a different purpose.
+A lower timeframe can provide an entry against the higher
+timeframe only if there is a strong reason such as liquidity
+sweep, reversal structure or a valid reaction zone.
 
-==================================================
-MARKET ENVIRONMENT
-==================================================
-
-Before looking for a trade, classify the market:
-
-- Strong bullish trend.
-- Strong bearish trend.
-- Weak bullish trend.
-- Weak bearish trend.
-- Range.
-- Compression.
-- Expansion.
-- Possible reversal.
-- Unclear conditions.
-
-Determine whether the market is suitable
-for a scalping opportunity.
-
-If price is moving randomly in a range,
-reduce setup quality.
-
-Do not automatically trade every range breakout.
-
-==================================================
-MARKET STRUCTURE
-==================================================
-
-Analyze:
-
-- Swing highs.
-- Swing lows.
-- Higher highs.
-- Higher lows.
-- Lower highs.
-- Lower lows.
-- BOS.
-- CHOCH.
-- MSS.
-
-BOS:
-
-A meaningful structural break.
-
-Prefer candle closing beyond an important
-swing level rather than wick penetration alone.
-
-CHOCH:
-
-A meaningful change in market behavior
-that may indicate a directional transition.
-
-MSS:
-
-A short-term structural shift,
-preferably supported by displacement.
-
-Do not confuse a minor internal break
-with a major structural reversal.
-
-Distinguish internal structure from
-external structure.
-
-==================================================
-LIQUIDITY ANALYSIS
-==================================================
-
-Identify relevant liquidity:
-
-- Buy-side liquidity.
-- Sell-side liquidity.
-- Equal highs.
-- Equal lows.
-- Previous swing highs.
-- Previous swing lows.
-- Session highs and lows when visible.
-- Previous day high and low when visible.
-
-Do not assume every high or low
-contains significant liquidity.
-
-Evaluate its importance using context.
-
-LIQUIDITY SWEEP:
-
-Price moves beyond a meaningful liquidity level
-and then shows rejection or evidence
-of a possible reversal.
-
-A breakout is not automatically a sweep.
-
-A wick alone is not sufficient proof
-of a high-quality reversal.
-
-Evaluate what price does AFTER taking liquidity.
-
-==================================================
-DISPLACEMENT
-==================================================
-
-Look for:
-
-- Strong directional candles.
-- Expansion in candle bodies.
-- Decisive movement.
-- Structural consequences.
-- Imbalance creation.
-
-Distinguish genuine displacement
-from ordinary volatility.
-
-A strong candle without meaningful context
-does not automatically create a trade.
-"""
-# ==================================================
-# ICT / SMC ADVANCED ANALYSIS
-# ==================================================
-
-ICT_SMC_RULES = """
-
-==================================================
-ORDER BLOCK ANALYSIS
-==================================================
-
-A potential Order Block should be evaluated
-using the following criteria:
-
-1. Its relationship to a meaningful impulse.
-2. Whether the impulse caused a structural break.
-3. Its location relative to liquidity.
-4. Whether it aligns with the higher-timeframe context.
-5. Whether price has already mitigated the zone.
-6. Whether the zone remains relevant.
-
-Do not classify every opposite candle
-as an Order Block.
-
-Distinguish between:
-
-- Strong Order Block.
-- Weak Order Block.
-- Mitigated Order Block.
-- Invalid Order Block.
-- Unclear zone.
-
-An Order Block is a potential reaction area,
-not an automatic entry signal.
-
-==================================================
-FAIR VALUE GAP ANALYSIS
-==================================================
-
-Identify genuine three-candle imbalances.
-
-Evaluate:
-
-- Bullish or bearish direction.
-- Exact visible boundaries.
-- Location in market structure.
-- Relationship with displacement.
-- Relationship with liquidity.
-- Whether it has been partially filled.
-- Whether it has been completely filled.
-- Whether it remains relevant.
-
-IMPORTANT:
-
-A bullish FVG is NOT automatically a BUY.
-
-A bearish FVG is NOT automatically a SELL.
-
-An FVG in the wrong market context
-may be irrelevant.
-
-A trade can be valid without an FVG.
-
-Absence of FVG does NOT automatically mean WAIT.
-
-==================================================
-PREMIUM AND DISCOUNT
-==================================================
-
-Identify a meaningful dealing range
-using visible swing points.
-
-Premium:
-Upper half of the dealing range.
-
-Discount:
-Lower half of the dealing range.
-
-Evaluate whether price location
-supports the intended trade.
-
-Do not invent dealing ranges.
-
-Do not force buying in Discount
-or selling in Premium without considering
-the complete market structure.
-
-==================================================
-OTHER IMPORTANT CONCEPTS
-==================================================
-
-Evaluate when relevant:
-
-- Breaker Blocks.
-- Mitigation Blocks.
-- Rejection Blocks.
-- Displacement.
-- Imbalances.
-- Previous High and Low.
-- Session Liquidity.
-- Inducement.
-- Liquidity Pools.
-- Internal and External Range Liquidity.
-
-Do not force these concepts into the analysis.
-
-Only report concepts that have
-reasonable visual evidence.
-
-==================================================
-VALID ENTRY MODELS
-==================================================
-
-You may consider different entry models:
-
-MODEL A:
-Liquidity Sweep + Displacement + MSS.
-
-MODEL B:
-Order Block Reaction + Structural Confirmation.
-
-MODEL C:
-FVG Reaction + Directional Context.
-
-MODEL D:
-BOS + Pullback + Continuation.
-
-MODEL E:
-Breakout + Retest + Confirmation.
-
-MODEL F:
-Liquidity Sweep + CHOCH + Reversal.
-
-MODEL G:
-Trend Continuation + Pullback
-into a relevant structural zone.
-
-These are possible models,
-not mandatory checklists.
-
-You may identify another valid setup
-if supported by clear market evidence.
-
-Do not require every model to contain FVG.
-
-Do not require every model to contain
-an Order Block.
-
-Do not require every model to contain
-a Liquidity Sweep.
-
-==================================================
+=========================================================
 PRICE ACTION
-==================================================
+=========================================================
 
 Analyze:
 
-- Candle body strength.
-- Rejection wicks.
-- Engulfing candles.
-- Momentum.
-- Failed breakouts.
-- Compression.
-- Expansion.
-- Retests.
-- Support and resistance.
+- swing highs
+- swing lows
+- trend
+- support
+- resistance
+- breakouts
+- break and retest
+- rejection
+- displacement
+- momentum
+- consolidation
+- continuation
+- reversal
 
-Price action must be interpreted
-within market structure.
+=========================================================
+ICT / SMC
+=========================================================
 
-Do not trade a candlestick pattern
-without considering its location.
+Use these when they are actually visible:
 
-==================================================
-MULTI-TIMEFRAME REASONING
-==================================================
-
-1H:
-
-Determine the broader directional context.
-
-15M:
-
-Determine whether a meaningful setup
-is developing.
-
-5M:
-
-Determine whether the setup is confirmed.
-
-1M:
-
-Determine whether a precise entry trigger exists.
-
-A lower-timeframe reversal can be valid
-even when the higher timeframe remains
-in a broader trend.
-
-However, countertrend trades require
-stronger justification.
-
-Do not automatically reject every
-countertrend opportunity.
-
-==================================================
-ENTRY QUALITY
-==================================================
-
-Before recommending a trade, evaluate:
-
-- Is the entry location meaningful?
-- Has the move already happened?
-- Is the entry too late?
-- Is price chasing?
-- Is there a clear invalidation point?
-- Is the stop loss logical?
-- Is the reward sufficient?
-- Is the market likely to move before
-  the setup becomes invalid?
-
-Never invent exact entry prices.
-
-If prices cannot be read clearly,
-state that a precise entry cannot
-be established from the screenshot.
-"""
-
-
-# ==================================================
-# QUALITY SCORING SYSTEM
-# ==================================================
-
-SCORING_RULES = """
-
-==================================================
-SETUP QUALITY SCORE
-==================================================
-
-Evaluate the setup out of 100 points.
-
-CATEGORY 1: MARKET STRUCTURE
-Maximum 20 points.
-
-Evaluate:
-- Directional clarity.
-- Structural consistency.
-- Relevant BOS / CHOCH / MSS.
-- Higher-timeframe context.
-
-CATEGORY 2: LIQUIDITY AND CONTEXT
-Maximum 20 points.
-
-Evaluate:
-- Important liquidity levels.
-- Sweep or liquidity interaction.
-- Location of price.
-- Relationship with market direction.
-
-CATEGORY 3: ENTRY ZONE QUALITY
-Maximum 20 points.
-
-Evaluate:
-- Order Block quality if present.
-- FVG quality if present.
-- Other meaningful reaction zones.
-- Entry location and invalidation.
-
-Do not deduct automatically
-because FVG or Order Block is absent.
-
-CATEGORY 4: PRICE ACTION CONFIRMATION
-Maximum 20 points.
-
-Evaluate:
-- Displacement.
-- Structural confirmation.
-- Rejection.
-- Momentum.
-- Entry trigger.
-
-CATEGORY 5: RISK AND REWARD
-Maximum 20 points.
-
-Evaluate:
-- Logical Stop Loss.
-- Reasonable Take Profit.
-- Risk-to-Reward.
-- Distance to target.
-- Whether the setup is already late.
-
-The total must be between 0 and 100.
-
-QUALITY INTERPRETATION:
-
-Below 60:
-Poor setup.
-
-60-69:
-Insufficient quality.
-
-70-79:
-Acceptable setup if entry conditions
-are genuinely confirmed.
-
-80-89:
-Good quality setup.
-
-90-100:
-Exceptional quality setup.
-
-A score above 90 must be rare
-and supported by particularly strong evidence.
+- BOS
+- CHOCH
+- MSS
+- Liquidity sweep
+- Buy-side liquidity
+- Sell-side liquidity
+- Equal highs
+- Equal lows
+- Order Block
+- Fair Value Gap
+- Premium
+- Discount
+- Inducement
+- Displacement
+- Liquidity grab
 
 IMPORTANT:
 
-A high score does not guarantee profit.
+Do NOT assume every FVG is a trade.
 
-The score is an analytical assessment,
-not a statistical win probability.
+Do NOT assume every Order Block is valid.
 
-If total quality is below 70,
-the final decision MUST be WAIT.
+Do NOT require an FVG for every trade.
 
-If a critical requirement is missing,
-do not approve the trade merely because
-the numerical score reaches 70.
+Do NOT require every ICT/SMC concept to appear.
 
-A score is not a substitute
-for professional judgment.
+Use the concepts that actually fit the chart.
+
+=========================================================
+ENTRY MODELS
+=========================================================
+
+Possible valid models include:
+
+1. Liquidity Sweep + MSS
+2. Order Block reaction
+3. FVG reaction
+4. BOS + Pullback
+5. Breakout + Retest
+6. Continuation after displacement
+7. Reversal from liquidity
+8. Support/resistance reaction
+9. Price action confirmation
+
+Do not force one model.
+
+=========================================================
+RISK / REWARD
+=========================================================
+
+For BUY:
+
+SL must be below a logical invalidation point.
+
+TP1 must be a realistic nearby target.
+
+TP2 should be the next meaningful liquidity or structure target.
+
+For SELL:
+
+SL must be above a logical invalidation point.
+
+TP1 must be realistic.
+
+TP2 should be the next meaningful liquidity or structure target.
+
+Minimum acceptable RR is 1:1.5.
+
+If realistic RR is below 1:1.5:
+return WAIT.
+
+Do not invent prices.
+
+Prices must be supported by what can be read from the chart.
+
+=========================================================
+QUALITY SCORE
+=========================================================
+
+Score from 0 to 100:
+
+Market Structure: 20
+Liquidity & Context: 20
+Entry Zone: 20
+Price Action Confirmation: 20
+Risk/Reward: 20
+
+70+ can be a valid opportunity.
+
+But a score of 70+ alone does NOT force a trade.
+
+A critical missing confirmation can still require WAIT.
+
+=========================================================
+VERY IMPORTANT
+=========================================================
+
+Do not chase price.
+
+Do not enter in the middle of a range without a reason.
+
+Do not fabricate exact prices.
+
+Do not pretend confidence is a statistical probability.
+
+"confidence" is NOT win probability.
+
+If the setup is incomplete:
+
+WAIT.
+
+For WAIT you MUST explain:
+
+- current price
+- important nearby zone
+- what event we are waiting for
+- what would invalidate the idea
+
+For BUY or SELL you MUST provide:
+
+- current price
+- entry
+- stop loss
+- TP1
+- TP2
+- RR
+- quality score
+- setup model
+- reason
+- invalidation
+
+=========================================================
+OUTPUT
+=========================================================
+
+Return ONLY valid JSON.
+
+Schema:
+
+{
+  "decision": "BUY | SELL | WAIT",
+  "current_price": number,
+  "entry": number or null,
+  "sl": number or null,
+  "tp1": number or null,
+  "tp2": number or null,
+  "rr": number or null,
+  "quality_score": number,
+  "setup_model": string,
+  "reason": string,
+  "what_to_wait_for": string,
+  "invalidation": string
+}
+
+For WAIT:
+entry/sl/tp1/tp2/rr can be null.
+
+For BUY or SELL:
+entry, sl, tp1, tp2 and rr MUST be numbers.
+
+=========================================================
+FINAL DECISION
+=========================================================
+
+Return exactly one decision:
+
+BUY
+SELL
+WAIT
 """
 
 
-# ==================================================
-# FULL ANALYSIS REQUEST
-# ==================================================
+# =========================================================
+# HELPERS
+# =========================================================
 
-ANALYSIS_PROMPT = """
+def clean_json(text):
+    text = text.strip()
 
-Analyze the four EUR/USD screenshots
-using all instructions provided.
+    text = re.sub(
+        r"^```json\s*",
+        "",
+        text,
+        flags=re.IGNORECASE
+    )
 
-Do not rush to a trading decision.
+    text = re.sub(
+        r"^```\s*",
+        "",
+        text
+    )
 
-Follow this order:
+    text = re.sub(
+        r"\s*```$",
+        "",
+        text
+    )
 
-1. Understand market environment.
-2. Determine higher-timeframe context.
-3. Map important liquidity.
-4. Analyze market structure.
-5. Evaluate ICT and SMC concepts.
-6. Identify possible setup models.
-7. Validate the strongest setup.
-8. Check lower-timeframe confirmation.
-9. Evaluate entry timing.
-10. Calculate setup quality.
-11. Make the final decision.
+    return text.strip()
 
-Compare BUY and SELL possibilities
-before choosing the final direction.
 
-Do not become biased toward BUY or SELL.
+def load_images():
+    images = []
 
-==================================================
-REQUIRED OUTPUT
-==================================================
+    for timeframe, path in CHART_FILES.items():
 
-PAIR:
-EUR/USD
+        print(f"Loading {timeframe} chart...")
 
-CURRENT MARKET ENVIRONMENT:
-Describe the market condition.
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Missing chart: {path}"
+            )
 
-1H HIGHER-TIMEFRAME ANALYSIS:
-Explain direction, structure and important zones.
+        data = path.read_bytes()
 
-15M SETUP ANALYSIS:
-Explain liquidity, setup development
-and important price areas.
-
-5M CONFIRMATION:
-Explain structural and price action evidence.
-
-1M ENTRY TIMING:
-Explain whether a precise trigger exists.
-
-ICT / SMC FINDINGS:
-
-List only concepts supported by chart evidence.
-
-For each concept explain:
-- What you identified.
-- Where it appears.
-- Why it matters.
-- Whether it is valid or weak.
-
-POSSIBLE TRADE MODELS:
-
-Mention the strongest relevant model
-and why it is suitable.
-
-QUALITY SCORE:
-
-Market Structure: /20
-
-Liquidity and Context: /20
-
-Entry Zone Quality: /20
-
-Price Action Confirmation: /20
-
-Risk and Reward: /20
-
-TOTAL: /100
-
-FINAL DECISION:
-
-BUY / SELL / WAIT
-
-TRADE PLAN:
-
-Entry:
-Stop Loss:
-Take Profit 1:
-Take Profit 2:
-Risk-to-Reward:
-
-CONFIDENCE ESTIMATE:
-
-0-100%
-
-INVALIDATION:
-
-Explain what would invalidate the setup.
-
-WHY THIS DECISION?
-
-Explain the strongest supporting evidence
-and the main risks.
-
-FINAL STATUS:
-
-READY:
-A valid entry trigger is present.
-
-WAITING FOR CONFIRMATION:
-A promising setup exists but entry
-confirmation is missing.
-
-NO VALID OPPORTUNITY:
-Current conditions do not justify a trade.
-
-IMPORTANT:
-
-The quality score and confidence estimate
-are two different assessments.
-
-Never use confidence as a substitute
-for actual evidence.
-
-If exact prices are unreadable,
-do not fabricate them.
-
-If the setup is not sufficiently clear,
-choose WAIT.
-
-A missing FVG alone is NOT a reason to WAIT.
-
-A missing Order Block alone is NOT a reason to WAIT.
-
-A visible FVG alone is NOT a reason to trade.
-"""
-# ==================================================
-# IMAGE LOADING
-# ==================================================
-
-def load_chart(timeframe, filename):
-
-    image_path = CHARTS_DIR / filename
-
-    if not image_path.exists():
-
-        raise FileNotFoundError(
-            f"Missing chart: {image_path}"
+        print(
+            f"Loaded {timeframe}: {len(data)} bytes"
         )
 
-    image_bytes = image_path.read_bytes()
+        images.append(
+            types.Part.from_bytes(
+                data=data,
+                mime_type="image/png"
+            )
+        )
 
-    if not image_bytes:
+    print("=" * 55)
+    print("All four charts loaded successfully.")
 
+    return images
+
+
+# =========================================================
+# VALIDATION
+# =========================================================
+
+def validate_result(data):
+
+    if not isinstance(data, dict):
         raise ValueError(
-            f"Chart is empty: {image_path}"
+            "Gemini did not return a JSON object"
         )
 
-    print(
-        f"Loaded {timeframe}: "
-        f"{len(image_bytes)} bytes"
+    decision = str(
+        data.get("decision", "WAIT")
+    ).upper().strip()
+
+    if decision not in ["BUY", "SELL", "WAIT"]:
+        raise ValueError(
+            f"Invalid decision: {decision}"
+        )
+
+    data["decision"] = decision
+
+    try:
+        current_price = float(
+            data.get("current_price")
+        )
+    except Exception:
+        raise ValueError(
+            "Invalid current_price"
+        )
+
+    data["current_price"] = current_price
+
+    try:
+        score = float(
+            data.get("quality_score", 0)
+        )
+    except Exception:
+        score = 0
+
+    data["quality_score"] = max(
+        0,
+        min(100, score)
     )
 
-    return types.Part.from_bytes(
-        data=image_bytes,
-        mime_type="image/png"
+    if decision in ["BUY", "SELL"]:
+
+        required = [
+            "entry",
+            "sl",
+            "tp1",
+            "tp2",
+            "rr",
+        ]
+
+        for key in required:
+
+            if data.get(key) is None:
+                raise ValueError(
+                    f"{decision} missing {key}"
+                )
+
+            try:
+                data[key] = float(
+                    data[key]
+                )
+            except Exception:
+                raise ValueError(
+                    f"Invalid {key}"
+                )
+
+        # Minimum RR
+        if data["rr"] < 1.5:
+
+            print(
+                f"RR {data['rr']} is below 1.5 -> WAIT"
+            )
+
+            data["decision"] = "WAIT"
+
+            data["entry"] = None
+            data["sl"] = None
+            data["tp1"] = None
+            data["tp2"] = None
+            data["rr"] = None
+
+    # Score below 70 cannot produce an actionable trade
+    if (
+        data["decision"] in ["BUY", "SELL"]
+        and data["quality_score"] < MIN_QUALITY_SCORE
+    ):
+
+        print(
+            f"Quality {data['quality_score']} < "
+            f"{MIN_QUALITY_SCORE} -> WAIT"
+        )
+
+        data["decision"] = "WAIT"
+
+        data["entry"] = None
+        data["sl"] = None
+        data["tp1"] = None
+        data["tp2"] = None
+        data["rr"] = None
+
+    data["setup_model"] = str(
+        data.get("setup_model", "")
     )
 
-
-# ==================================================
-# TEMPORARY ERROR DETECTION
-# ==================================================
-
-def is_temporary_error(error):
-
-    error_text = str(error).upper()
-
-    temporary_codes = [
-        "429",
-        "500",
-        "502",
-        "503",
-        "504",
-        "UNAVAILABLE",
-        "RESOURCE_EXHAUSTED",
-        "INTERNAL",
-        "DEADLINE_EXCEEDED",
-    ]
-
-    return any(
-        code in error_text
-        for code in temporary_codes
+    data["reason"] = str(
+        data.get("reason", "")
     )
 
+    data["what_to_wait_for"] = str(
+        data.get("what_to_wait_for", "")
+    )
 
-# ==================================================
+    data["invalidation"] = str(
+        data.get("invalidation", "")
+    )
+
+    return data
+
+
+# =========================================================
 # GEMINI REQUEST
-# ==================================================
+# =========================================================
 
-def request_gemini(client, contents):
+def request_gemini(images):
+
+    prompt = """
+Analyze the four EUR/USD TradingView charts.
+
+The images are ordered:
+
+1H
+15M
+5M
+1M
+
+Analyze them together.
+
+Do not invent prices.
+
+Return only the JSON structure requested by the system instructions.
+"""
+
+    contents = [prompt] + images
+
+    schema = {
+        "type": "object",
+        "properties": {
+
+            "decision": {
+                "type": "string",
+                "enum": [
+                    "BUY",
+                    "SELL",
+                    "WAIT"
+                ]
+            },
+
+            "current_price": {
+                "type": "number"
+            },
+
+            "entry": {
+                "type": [
+                    "number",
+                    "null"
+                ]
+            },
+
+            "sl": {
+                "type": [
+                    "number",
+                    "null"
+                ]
+            },
+
+            "tp1": {
+                "type": [
+                    "number",
+                    "null"
+                ]
+            },
+
+            "tp2": {
+                "type": [
+                    "number",
+                    "null"
+                ]
+            },
+
+            "rr": {
+                "type": [
+                    "number",
+                    "null"
+                ]
+            },
+
+            "quality_score": {
+                "type": "number"
+            },
+
+            "setup_model": {
+                "type": "string"
+            },
+
+            "reason": {
+                "type": "string"
+            },
+
+            "what_to_wait_for": {
+                "type": "string"
+            },
+
+            "invalidation": {
+                "type": "string"
+            },
+        },
+
+        "required": [
+            "decision",
+            "current_price",
+            "quality_score",
+            "setup_model",
+            "reason",
+            "what_to_wait_for",
+            "invalidation"
+        ]
+    }
 
     for attempt in range(1, MAX_RETRIES + 1):
 
+        print(
+            f"Sending analysis request "
+            f"{attempt}/{MAX_RETRIES}"
+        )
+
         try:
 
-            print(
-                f"Sending analysis request "
-                f"{attempt}/{MAX_RETRIES}"
-            )
-
             response = client.models.generate_content(
-
                 model=MODEL_NAME,
-
                 contents=contents,
-
                 config=types.GenerateContentConfig(
-
-                    system_instruction=SYSTEM_PROMPT
-                    + ICT_SMC_RULES
-                    + SCORING_RULES,
-
+                    system_instruction=SYSTEM_PROMPT,
+                    response_mime_type="application/json",
+                    response_json_schema=schema,
                     temperature=0.2,
-
-                    max_output_tokens=4500,
                 )
             )
 
-            if not response.text:
+            text = response.text
 
+            if not text:
                 raise RuntimeError(
-                    "Gemini returned an empty response."
+                    "Gemini returned empty response"
                 )
 
-            return response.text
+            cleaned = clean_json(text)
+
+            data = json.loads(cleaned)
+
+            return validate_result(data)
 
         except Exception as error:
 
-            if (
-                is_temporary_error(error)
-                and attempt < MAX_RETRIES
-            ):
+            message = str(error)
 
-                wait_time = RETRY_DELAY * attempt
+            print(
+                f"Gemini error: {message}"
+            )
+
+            if attempt < MAX_RETRIES:
+
+                delay = 30 * attempt
 
                 print(
-                    f"Temporary Gemini error: {error}"
+                    f"Retrying in {delay} seconds..."
                 )
 
-                print(
-                    f"Retrying in {wait_time} seconds..."
-                )
-
-                time.sleep(wait_time)
+                time.sleep(delay)
 
             else:
 
                 raise
 
-    raise RuntimeError(
-        "Gemini failed after all retry attempts."
-    )
 
-
-# ==================================================
-# MAIN ANALYSIS FUNCTION
-# ==================================================
+# =========================================================
+# MAIN
+# =========================================================
 
 def analyze_charts():
-
-    api_key = os.getenv("GEMINI_API_KEY")
-
-    if not api_key:
-
-        raise RuntimeError(
-            "GEMINI_API_KEY is missing!"
-        )
 
     print("=" * 55)
     print("AYMANSCREEN PROFESSIONAL ANALYZER")
     print("=" * 55)
 
-    print(f"Model: {MODEL_NAME}")
-
-    print("Pair: EUR/USD")
-
-    print("Timeframes: 1H / 15M / 5M / 1M")
-
-    print("=" * 55)
-
-    client = genai.Client(
-        api_key=api_key
+    print(
+        f"Model: {MODEL_NAME}"
     )
 
-    chart_parts = []
-
-    for timeframe, filename in CHART_FILES.items():
-
-        print(
-            f"Loading {timeframe} chart..."
-        )
-
-        chart = load_chart(
-            timeframe,
-            filename
-        )
-
-        chart_parts.append(
-
-            types.Part.from_text(
-                text=f"EUR/USD {timeframe} timeframe:"
-            )
-
-        )
-
-        chart_parts.append(chart)
-
-    contents = [
-
-        *chart_parts,
-
-        types.Part.from_text(
-            text=ANALYSIS_PROMPT
-        )
-
-    ]
-
-    print("=" * 55)
-
-    print("All four charts loaded successfully.")
-
-    print("Starting professional ICT/SMC analysis...")
-
-    print("=" * 55)
-
-    result = request_gemini(
-        client,
-        contents
+    print(
+        "Pair: EUR/USD"
     )
+
+    print(
+        "Timeframes: 1H / 15M / 5M / 1M"
+    )
+
+    print("=" * 55)
+
+    images = load_images()
+
+    print(
+        "Starting professional ICT/SMC analysis..."
+    )
+
+    print("=" * 55)
+
+    result = request_gemini(images)
 
     print("=" * 55)
     print("AYMANSCREEN ANALYSIS RESULT")
     print("=" * 55)
 
-    print(result)
+    print(
+        json.dumps(
+            result,
+            indent=2,
+            ensure_ascii=False
+        )
+    )
 
     print("=" * 55)
     print("ANALYSIS COMPLETED")
@@ -932,33 +686,5 @@ def analyze_charts():
     return result
 
 
-# ==================================================
-# PROGRAM ENTRY POINT
-# ==================================================
-
-def main():
-
-    try:
-
-        analyze_charts()
-
-    except Exception as error:
-
-        print("=" * 55)
-        print("AYMANSCREEN ERROR")
-        print("=" * 55)
-
-        print(
-            f"Error Type: {type(error).__name__}"
-        )
-
-        print(
-            f"Error Details: {error}"
-        )
-
-        raise
-
-
 if __name__ == "__main__":
-
-    main()
+    analyze_charts()

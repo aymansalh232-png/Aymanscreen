@@ -1,4 +1,3 @@
-import os
 import time
 from pathlib import Path
 from datetime import datetime
@@ -26,7 +25,6 @@ CHARTS_DIR = Path("charts")
 
 PAGE_TIMEOUT = 60000
 CHART_WAIT = 12000
-
 SCREENSHOT_TIMEOUT = 30000
 
 RETRIES = 3
@@ -43,7 +41,7 @@ CHARTS_DIR.mkdir(
 
 
 # ==========================================
-# PRINT LOG
+# LOG
 # ==========================================
 
 def log(message):
@@ -54,7 +52,7 @@ def log(message):
 
 
 # ==========================================
-# BUILD TRADINGVIEW URL
+# BUILD URL
 # ==========================================
 
 def build_chart_url(interval):
@@ -64,6 +62,151 @@ def build_chart_url(interval):
         f"?symbol={SYMBOL}"
         f"&interval={interval}"
     )
+
+
+# ==========================================
+# SAFE CLICK
+# ==========================================
+
+def safe_click(page, selector, description):
+
+    try:
+
+        locator = page.locator(selector)
+
+        count = locator.count()
+
+        for index in range(min(count, 5)):
+
+            item = locator.nth(index)
+
+            if item.is_visible(timeout=1000):
+
+                item.click(timeout=2000)
+
+                log(f"Closed: {description}")
+
+                time.sleep(1)
+
+                return True
+
+    except Exception:
+        pass
+
+    return False
+
+
+# ==========================================
+# CLEAN TRADINGVIEW PAGE
+# ==========================================
+
+def clean_page(page):
+
+    log("Cleaning TradingView page...")
+
+    # محاولة إغلاق النوافذ المنبثقة بزر ESC
+
+    try:
+
+        page.keyboard.press("Escape")
+
+        time.sleep(1)
+
+        page.keyboard.press("Escape")
+
+    except Exception:
+        pass
+
+    # أزرار إغلاق النوافذ والإعلانات
+
+    close_selectors = [
+
+        'button[aria-label="Close"]',
+
+        'button[aria-label="close"]',
+
+        '[role="dialog"] button[aria-label*="Close" i]',
+
+        'button[data-name="close"]',
+
+        '[class*="closeButton"]',
+
+        '[class*="close-button"]'
+
+    ]
+
+    for selector in close_selectors:
+
+        safe_click(
+            page,
+            selector,
+            "popup"
+        )
+
+    # رفض ملفات تعريف الارتباط أو إغلاقها
+
+    cookie_selectors = [
+
+        'button:has-text("Don't allow")',
+
+        'button:has-text("Reject all")',
+
+        'button:has-text("Reject")',
+
+        'button:has-text("Decline")',
+
+        'button:has-text("رفض الكل")',
+
+        'button:has-text("رفض")'
+
+    ]
+
+    for selector in cookie_selectors:
+
+        if safe_click(
+            page,
+            selector,
+            "cookie banner"
+        ):
+
+            break
+
+    # إغلاق رسائل المساعدة
+
+    help_selectors = [
+
+        'button:has-text("Got it")',
+
+        'button:has-text("OK")',
+
+        'button:has-text("Understood")',
+
+        'button:has-text("فهمت")',
+
+        'button:has-text("حسناً")'
+
+    ]
+
+    for selector in help_selectors:
+
+        safe_click(
+            page,
+            selector,
+            "help message"
+        )
+
+    # محاولة أخيرة لإغلاق النوافذ
+
+    try:
+
+        page.keyboard.press("Escape")
+
+    except Exception:
+        pass
+
+    time.sleep(2)
+
+    log("Page cleaning completed.")
 
 
 # ==========================================
@@ -115,15 +258,28 @@ def capture_timeframe(browser, name, interval):
                 )
 
             log(
-                f"{name} page loaded. "
-                f"Waiting {CHART_WAIT / 1000} seconds..."
+                f"Waiting for {name} chart..."
             )
 
             time.sleep(CHART_WAIT / 1000)
 
-            log(f"{name} wait finished.")
+            # تنظيف الصفحة
 
-            log(f"Starting screenshot for {name}...")
+            clean_page(page)
+
+            # انتظار إضافي لاستقرار الشارت
+
+            log(
+                f"Waiting for {name} chart stability..."
+            )
+
+            time.sleep(3)
+
+            # التقاط الصورة
+
+            log(
+                f"Starting screenshot for {name}..."
+            )
 
             page.screenshot(
                 path=str(image_path),
@@ -133,7 +289,7 @@ def capture_timeframe(browser, name, interval):
             )
 
             log(
-                f"Screenshot command finished for {name}."
+                f"Screenshot finished for {name}."
             )
 
             if not image_path.exists():
@@ -174,10 +330,6 @@ def capture_timeframe(browser, name, interval):
             if context is not None:
 
                 try:
-
-                    log(
-                        f"Closing {name} browser context..."
-                    )
 
                     context.close()
 

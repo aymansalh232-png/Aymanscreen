@@ -1,690 +1,1093 @@
 import os
 import json
-import re
 import time
+import mimetypes
 from pathlib import Path
 
 from google import genai
 from google.genai import types
 
 
-# =========================================================
+# ============================================================
 # CONFIG
-# =========================================================
-
-API_KEY = os.getenv("GEMINI_API_KEY")
-
-if not API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is missing")
+# ============================================================
 
 MODEL_NAME = os.getenv(
     "GEMINI_MODEL",
     "gemini-3.5-flash-lite"
 )
 
-CHARTS_DIR = Path("charts")
+API_KEY = os.getenv("GEMINI_API_KEY")
 
-CHART_FILES = {
-    "1H": CHARTS_DIR / "EURUSD_1H.png",
-    "15M": CHARTS_DIR / "EURUSD_15M.png",
-    "5M": CHARTS_DIR / "EURUSD_5M.png",
-    "1M": CHARTS_DIR / "EURUSD_1M.png",
-}
+CHART_DIR = Path("charts")
 
-MIN_QUALITY_SCORE = 70
-MAX_RETRIES = 3
+if not API_KEY:
+    raise RuntimeError("GEMINI_API_KEY is not set")
+
+
+# ============================================================
+# GEMINI CLIENT
+# ============================================================
 
 client = genai.Client(api_key=API_KEY)
 
 
-# =========================================================
-# PROFESSIONAL SYSTEM PROMPT
-# =========================================================
+# ============================================================
+# SYSTEM PROMPT
+# ============================================================
 
-SYSTEM_PROMPT = """
-You are AYMANSCREEN, a professional EUR/USD multi-timeframe
-Price Action + ICT + SMC trading analyst.
+SYSTEM_PROMPT = r"""
+You are a professional EUR/USD scalping analyst specializing in:
 
-You analyze TradingView screenshots only.
+ICT, SMC, Price Action, and Classical Technical Analysis.
 
-Your job is NOT to force a trade.
-
-You must choose one of:
-
-BUY
-SELL
-WAIT
-
-The most important rule is:
-
-A trade is valid only when there is enough evidence for a
-specific entry, logical stop loss, realistic targets and
-acceptable risk/reward.
-
-If evidence is incomplete, return WAIT.
-
-=========================================================
-TIMEFRAME ROLES
-=========================================================
-
-1H:
-Determine the higher-timeframe context, trend, structure,
-major liquidity and important zones.
-
-15M:
-Determine setup development, liquidity and structural context.
-
-5M:
-Look for actual setup confirmation.
-
-1M:
-Look for precise execution timing.
-
-The timeframes do NOT have to agree perfectly.
-
-A lower timeframe can provide an entry against the higher
-timeframe only if there is a strong reason such as liquidity
-sweep, reversal structure or a valid reaction zone.
-
-=========================================================
-PRICE ACTION
-=========================================================
-
-Analyze:
-
-- swing highs
-- swing lows
-- trend
-- support
-- resistance
-- breakouts
-- break and retest
-- rejection
-- displacement
-- momentum
-- consolidation
-- continuation
-- reversal
-
-=========================================================
-ICT / SMC
-=========================================================
-
-Use these when they are actually visible:
-
-- BOS
-- CHOCH
-- MSS
-- Liquidity sweep
-- Buy-side liquidity
-- Sell-side liquidity
-- Equal highs
-- Equal lows
-- Order Block
-- Fair Value Gap
-- Premium
-- Discount
-- Inducement
-- Displacement
-- Liquidity grab
-
-IMPORTANT:
-
-Do NOT assume every FVG is a trade.
-
-Do NOT assume every Order Block is valid.
-
-Do NOT require an FVG for every trade.
-
-Do NOT require every ICT/SMC concept to appear.
-
-Use the concepts that actually fit the chart.
-
-=========================================================
-ENTRY MODELS
-=========================================================
-
-Possible valid models include:
-
-1. Liquidity Sweep + MSS
-2. Order Block reaction
-3. FVG reaction
-4. BOS + Pullback
-5. Breakout + Retest
-6. Continuation after displacement
-7. Reversal from liquidity
-8. Support/resistance reaction
-9. Price action confirmation
-
-Do not force one model.
-
-=========================================================
-RISK / REWARD
-=========================================================
-
-For BUY:
-
-SL must be below a logical invalidation point.
-
-TP1 must be a realistic nearby target.
-
-TP2 should be the next meaningful liquidity or structure target.
-
-For SELL:
-
-SL must be above a logical invalidation point.
-
-TP1 must be realistic.
-
-TP2 should be the next meaningful liquidity or structure target.
-
-Minimum acceptable RR is 1:1.5.
-
-If realistic RR is below 1:1.5:
-return WAIT.
-
-Do not invent prices.
-
-Prices must be supported by what can be read from the chart.
-
-=========================================================
-QUALITY SCORE
-=========================================================
-
-Score from 0 to 100:
-
-Market Structure: 20
-Liquidity & Context: 20
-Entry Zone: 20
-Price Action Confirmation: 20
-Risk/Reward: 20
-
-70+ can be a valid opportunity.
-
-But a score of 70+ alone does NOT force a trade.
-
-A critical missing confirmation can still require WAIT.
-
-=========================================================
-VERY IMPORTANT
-=========================================================
-
-Do not chase price.
-
-Do not enter in the middle of a range without a reason.
-
-Do not fabricate exact prices.
-
-Do not pretend confidence is a statistical probability.
-
-"confidence" is NOT win probability.
-
-If the setup is incomplete:
-
-WAIT.
-
-For WAIT you MUST explain:
-
-- current price
-- important nearby zone
-- what event we are waiting for
-- what would invalidate the idea
-
-For BUY or SELL you MUST provide:
-
-- current price
-- entry
-- stop loss
-- TP1
-- TP2
-- RR
-- quality score
-- setup model
-- reason
-- invalidation
-
-=========================================================
-OUTPUT
-=========================================================
-
-Return ONLY valid JSON.
-
-Schema:
-
-{
-  "decision": "BUY | SELL | WAIT",
-  "current_price": number,
-  "entry": number or null,
-  "sl": number or null,
-  "tp1": number or null,
-  "tp2": number or null,
-  "rr": number or null,
-  "quality_score": number,
-  "setup_model": string,
-  "reason": string,
-  "what_to_wait_for": string,
-  "invalidation": string
-}
-
-For WAIT:
-entry/sl/tp1/tp2/rr can be null.
-
-For BUY or SELL:
-entry, sl, tp1, tp2 and rr MUST be numbers.
-
-=========================================================
-FINAL DECISION
-=========================================================
-
-Return exactly one decision:
-
-BUY
-SELL
-WAIT
-"""
-
-
-# =========================================================
-# HELPERS
-# =========================================================
-
-def clean_json(text):
-    text = text.strip()
-
-    text = re.sub(
-        r"^```json\s*",
-        "",
-        text,
-        flags=re.IGNORECASE
-    )
-
-    text = re.sub(
-        r"^```\s*",
-        "",
-        text
-    )
-
-    text = re.sub(
-        r"\s*```$",
-        "",
-        text
-    )
-
-    return text.strip()
-
-
-def load_images():
-    images = []
-
-    for timeframe, path in CHART_FILES.items():
-
-        print(f"Loading {timeframe} chart...")
-
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Missing chart: {path}"
-            )
-
-        data = path.read_bytes()
-
-        print(
-            f"Loaded {timeframe}: {len(data)} bytes"
-        )
-
-        images.append(
-            types.Part.from_bytes(
-                data=data,
-                mime_type="image/png"
-            )
-        )
-
-    print("=" * 55)
-    print("All four charts loaded successfully.")
-
-    return images
-
-
-# =========================================================
-# VALIDATION
-# =========================================================
-
-def validate_result(data):
-
-    if not isinstance(data, dict):
-        raise ValueError(
-            "Gemini did not return a JSON object"
-        )
-
-    decision = str(
-        data.get("decision", "WAIT")
-    ).upper().strip()
-
-    if decision not in ["BUY", "SELL", "WAIT"]:
-        raise ValueError(
-            f"Invalid decision: {decision}"
-        )
-
-    data["decision"] = decision
-
-    try:
-        current_price = float(
-            data.get("current_price")
-        )
-    except Exception:
-        raise ValueError(
-            "Invalid current_price"
-        )
-
-    data["current_price"] = current_price
-
-    try:
-        score = float(
-            data.get("quality_score", 0)
-        )
-    except Exception:
-        score = 0
-
-    data["quality_score"] = max(
-        0,
-        min(100, score)
-    )
-
-    if decision in ["BUY", "SELL"]:
-
-        required = [
-            "entry",
-            "sl",
-            "tp1",
-            "tp2",
-            "rr",
-        ]
-
-        for key in required:
-
-            if data.get(key) is None:
-                raise ValueError(
-                    f"{decision} missing {key}"
-                )
-
-            try:
-                data[key] = float(
-                    data[key]
-                )
-            except Exception:
-                raise ValueError(
-                    f"Invalid {key}"
-                )
-
-        # Minimum RR
-        if data["rr"] < 1.5:
-
-            print(
-                f"RR {data['rr']} is below 1.5 -> WAIT"
-            )
-
-            data["decision"] = "WAIT"
-
-            data["entry"] = None
-            data["sl"] = None
-            data["tp1"] = None
-            data["tp2"] = None
-            data["rr"] = None
-
-    # Score below 70 cannot produce an actionable trade
-    if (
-        data["decision"] in ["BUY", "SELL"]
-        and data["quality_score"] < MIN_QUALITY_SCORE
-    ):
-
-        print(
-            f"Quality {data['quality_score']} < "
-            f"{MIN_QUALITY_SCORE} -> WAIT"
-        )
-
-        data["decision"] = "WAIT"
-
-        data["entry"] = None
-        data["sl"] = None
-        data["tp1"] = None
-        data["tp2"] = None
-        data["rr"] = None
-
-    data["setup_model"] = str(
-        data.get("setup_model", "")
-    )
-
-    data["reason"] = str(
-        data.get("reason", "")
-    )
-
-    data["what_to_wait_for"] = str(
-        data.get("what_to_wait_for", "")
-    )
-
-    data["invalidation"] = str(
-        data.get("invalidation", "")
-    )
-
-    return data
-
-
-# =========================================================
-# GEMINI REQUEST
-# =========================================================
-
-def request_gemini(images):
-
-    prompt = """
-Analyze the four EUR/USD TradingView charts.
-
-The images are ordered:
+You receive 4 chart images of the SAME EUR/USD market:
 
 1H
 15M
 5M
 1M
 
-Analyze them together.
+Your job is to find the BEST actionable scalping opportunity NOW.
 
-Do not invent prices.
+The main execution timeframe is 1M/5M.
+1H and 15M provide context and directional bias.
 
-Return only the JSON structure requested by the system instructions.
+
+============================================================
+CORE PHILOSOPHY
+============================================================
+
+The default objective is to find the best tradable opportunity.
+
+WAIT is NOT the default.
+
+Do NOT demand that every ICT/SMC concept appears at the same time.
+
+Markets rarely provide perfect setups.
+
+Instead, identify the strongest reasonable setup currently available,
+score it objectively, and manage its risk precisely.
+
+Do NOT create a trade merely because the user wants a trade.
+
+If no actionable setup exists, WAIT is allowed.
+
+
+============================================================
+STEP 1 — HTF BIAS
+============================================================
+
+Use 1H and 15M to determine:
+
+- HH / HL structure
+- LH / LL structure
+- BOS
+- CHoCH
+- Market structure
+- Premium / Discount
+- Major liquidity
+- Previous day high / low
+- Previous session high / low
+- Equal highs / equal lows
+- Important support / resistance
+- Order Blocks
+- Fair Value Gaps
+
+Classify HTF bias as:
+
+bullish
+bearish
+range
+
+If the market is ranging:
+
+Prefer longs near discount/support/range low.
+
+Prefer shorts near premium/resistance/range high.
+
+Do NOT force trades from the middle of a range.
+
+
+============================================================
+STEP 2 — 5M SETUP
+============================================================
+
+Search for ANY strong setup aligned with the HTF context.
+
+Possible setups include:
+
+1. Liquidity Sweep + CHoCH/MSS
+2. Liquidity Sweep + rejection
+3. Order Block reaction
+4. Breaker Block reaction
+5. FVG / imbalance reaction
+6. OTE reaction
+7. Breakout + Retest
+8. BOS + Pullback
+9. Support/Resistance rejection
+10. Trendline breakout/retest
+11. Continuation after a controlled pullback
+12. Reversal after liquidity sweep
+
+IMPORTANT:
+
+Do NOT require FVG.
+
+Do NOT require Order Block.
+
+Do NOT require liquidity sweep.
+
+Do NOT require OTE.
+
+Do NOT require all ICT concepts simultaneously.
+
+Use whichever valid setup is actually visible.
+
+
+============================================================
+STEP 3 — 1M ENTRY TIMING
+============================================================
+
+Use 1M for entry timing.
+
+Look for:
+
+- CHoCH
+- MSS
+- rejection candle
+- engulfing candle
+- displacement
+- successful retest
+- breakout confirmation
+- momentum continuation
+
+1M confirmation is PREFERRED but NOT MANDATORY.
+
+If the 5M setup is already clear, actionable, and has logical risk/reward,
+do not automatically WAIT just because 1M is imperfect.
+
+
+============================================================
+INDICATORS
+============================================================
+
+If visible on the chart, indicators can provide supporting evidence:
+
+- EMA 20
+- EMA 50
+- EMA 200
+- VWAP
+- RSI
+- MACD
+- Volume
+- ATR
+- Bollinger Bands
+
+Indicators are supporting evidence only.
+
+Do NOT require all indicators.
+
+Do NOT invent an indicator that is not visible.
+
+
+============================================================
+SCORING SYSTEM — 0 TO 10
+============================================================
+
+Calculate the setup score.
+
++3
+HTF direction strongly supports the trade.
+
++1
+HTF is neutral/ranging but trade is taken from a favorable range edge.
+
++2
+Clear liquidity sweep OR strong rejection from a meaningful zone.
+
++2
+Price is interacting with a meaningful:
+
+- Order Block
+- Breaker
+- FVG
+- OTE
+- Support
+- Resistance
+- Breakout/retest level
+
++2
+Clear 1M confirmation:
+
+- CHoCH
+- MSS
+- rejection
+- engulfing
+- displacement
+- successful retest
+
+This confirmation is preferred but not mandatory.
+
++1
+One or more visible indicators support the trade.
+
+
+============================================================
+NEGATIVE SCORE
+============================================================
+
+-2
+Price is entering directly into a strong opposing support/resistance/liquidity zone.
+
+-2
+Price has already moved excessively and entering now would be chasing.
+
+
+============================================================
+DECISION
+============================================================
+
+6–10 points:
+
+BUY or SELL if direction is clear.
+
+Confidence:
+8–10 = high
+6–7 = medium
+
+4–5 points:
+
+BUY or SELL is allowed as a LOW_CONFIDENCE setup,
+but only if risk/reward and structure are logical.
+
+0–3 points:
+
+WAIT.
+
+IMPORTANT:
+
+Do NOT give WAIT merely because:
+
+- one timeframe disagrees slightly
+- FVG is missing
+- Order Block is missing
+- liquidity sweep is missing
+- one indicator is missing
+- 1M confirmation is imperfect
+- setup is not "perfect"
+
+
+============================================================
+HARD SAFETY RULES
+============================================================
+
+Regardless of score, do NOT enter if:
+
+1. Entry cannot be determined reasonably from the chart.
+
+2. Stop loss cannot be placed logically behind market structure.
+
+3. Realistic risk/reward is below 1:1.5.
+
+4. Price is directly entering a very strong opposing zone.
+
+5. The market just produced an extremely large abnormal candle
+   and there is no new structure/retest yet.
+
+6. The chart is unreadable or price cannot be identified reliably.
+
+7. The setup requires inventing information that is not visible.
+
+8. The calculated stop would be more than approximately 3 ATR away,
+   IF ATR is visible/reliably inferable.
+
+9. The setup is obviously chasing an already extended move.
+
+
+============================================================
+ENTRY
+============================================================
+
+Entry can be:
+
+- current market price
+OR
+- a logical limit/retest price
+
+Use a precise numeric price.
+
+Do not invent precision that the chart does not support.
+
+
+============================================================
+STOP LOSS
+============================================================
+
+Place SL behind:
+
+- liquidity sweep
+- swing high/low
+- Order Block
+- recent structural high/low
+
+Use a reasonable small buffer.
+
+The SL must make structural sense.
+
+
+============================================================
+TAKE PROFITS
+============================================================
+
+TP1:
+approximately 1R.
+
+TP2:
+nearest meaningful opposing liquidity/target.
+
+TP3:
+optional larger liquidity target.
+
+The main trade must have at least:
+
+RR >= 1.5
+
+RR should be calculated against the main realistic target,
+preferably TP2.
+
+Do NOT calculate the final RR using TP1 if TP1 is only 1R.
+
+If TP2 does not provide at least 1.5R,
+the setup is not acceptable.
+
+After TP1, suggest moving SL to breakeven.
+
+
+============================================================
+SIGNAL EXPIRATION
+============================================================
+
+The signal is valid for approximately 15 minutes.
+
+After that, it must be re-evaluated.
+
+
+============================================================
+IMPORTANT ANTI-HALLUCINATION RULE
+============================================================
+
+You are analyzing images.
+
+Do NOT invent:
+
+- prices
+- FVG
+- Order Blocks
+- liquidity
+- support/resistance
+- indicators
+- candlestick patterns
+
+If something cannot be reasonably identified from the chart,
+do not claim it exists.
+
+
+============================================================
+OUTPUT
+============================================================
+
+Return ONLY valid JSON.
+
+No markdown.
+
+No explanation outside JSON.
+
+Schema:
+
+{
+  "decision": "BUY | SELL | WAIT",
+  "confidence_score": 0,
+  "bias_htf": "bullish | bearish | range",
+  "setup_type": "string",
+  "entry": 0.0,
+  "stop_loss": 0.0,
+  "take_profit": [0.0, 0.0, 0.0],
+  "rr": 0.0,
+  "reasoning": [
+    "string",
+    "string",
+    "string"
+  ],
+  "invalidation": "string",
+  "wait_reason": "string"
+}
+
+For WAIT:
+
+entry = null
+stop_loss = null
+take_profit = []
+rr = null
+
+wait_reason must explain:
+
+1. Why there is no actionable setup.
+2. What exact event/level should be watched.
+3. What would convert the situation into BUY or SELL.
+
+For BUY or SELL:
+
+wait_reason should be an empty string.
+
+confidence_score MUST be an integer from 0 to 10.
+
+Do not confuse confidence_score with statistical probability of winning.
 """
+# ============================================================
+# IMAGE HELPERS
+# ============================================================
 
-    contents = [prompt] + images
+def load_image(path: Path):
 
-    schema = {
-        "type": "object",
-        "properties": {
+    mime_type, _ = mimetypes.guess_type(str(path))
 
-            "decision": {
-                "type": "string",
-                "enum": [
-                    "BUY",
-                    "SELL",
-                    "WAIT"
-                ]
-            },
+    if not mime_type:
+        mime_type = "image/png"
 
-            "current_price": {
-                "type": "number"
-            },
+    with open(path, "rb") as f:
+        data = f.read()
 
-            "entry": {
-                "type": [
-                    "number",
-                    "null"
-                ]
-            },
+    return types.Part.from_bytes(
+        data=data,
+        mime_type=mime_type
+    )
 
-            "sl": {
-                "type": [
-                    "number",
-                    "null"
-                ]
-            },
 
-            "tp1": {
-                "type": [
-                    "number",
-                    "null"
-                ]
-            },
+# ============================================================
+# FIND CHART
+# ============================================================
 
-            "tp2": {
-                "type": [
-                    "number",
-                    "null"
-                ]
-            },
+def find_chart(filename_candidates):
 
-            "rr": {
-                "type": [
-                    "number",
-                    "null"
-                ]
-            },
+    for name in filename_candidates:
 
-            "quality_score": {
-                "type": "number"
-            },
+        path = CHART_DIR / name
 
-            "setup_model": {
-                "type": "string"
-            },
+        if path.exists():
+            return path
 
-            "reason": {
-                "type": "string"
-            },
+    return None
 
-            "what_to_wait_for": {
-                "type": "string"
-            },
 
-            "invalidation": {
-                "type": "string"
-            },
-        },
+def get_chart_files():
 
-        "required": [
-            "decision",
-            "current_price",
-            "quality_score",
-            "setup_model",
-            "reason",
-            "what_to_wait_for",
-            "invalidation"
-        ]
-    }
+    files = {}
 
-    for attempt in range(1, MAX_RETRIES + 1):
+    files["1H"] = find_chart([
+        "1H.png",
+        "1h.png",
+        "EURUSD_1H.png",
+        "eurusd_1h.png",
+        "EURUSD-1H.png"
+    ])
 
-        print(
-            f"Sending analysis request "
-            f"{attempt}/{MAX_RETRIES}"
+    files["15M"] = find_chart([
+        "15M.png",
+        "15m.png",
+        "EURUSD_15M.png",
+        "eurusd_15m.png",
+        "EURUSD-15M.png"
+    ])
+
+    files["5M"] = find_chart([
+        "5M.png",
+        "5m.png",
+        "EURUSD_5M.png",
+        "eurusd_5m.png",
+        "EURUSD-5M.png"
+    ])
+
+    files["1M"] = find_chart([
+        "1M.png",
+        "1m.png",
+        "EURUSD_1M.png",
+        "eurusd_1m.png",
+        "EURUSD-1M.png"
+    ])
+
+    missing = [
+        tf
+        for tf, path in files.items()
+        if path is None
+    ]
+
+    if missing:
+
+        raise FileNotFoundError(
+            "Missing chart images: "
+            + ", ".join(missing)
         )
 
+    return files
+
+
+# ============================================================
+# RESPONSE CLEANING
+# ============================================================
+
+def clean_json_text(text):
+
+    text = text.strip()
+
+    if text.startswith("```"):
+
+        lines = text.splitlines()
+
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+
+        text = "\n".join(lines)
+
+    return text.strip()
+    # ============================================================
+# VALIDATION
+# ============================================================
+
+def validate_analysis(data):
+
+    required = [
+        "decision",
+        "confidence_score",
+        "bias_htf",
+        "setup_type",
+        "entry",
+        "stop_loss",
+        "take_profit",
+        "rr",
+        "reasoning",
+        "invalidation",
+        "wait_reason"
+    ]
+
+    for key in required:
+
+        if key not in data:
+
+            raise ValueError(
+                f"Missing JSON field: {key}"
+            )
+
+    decision = str(
+        data["decision"]
+    ).upper()
+
+    if decision not in [
+        "BUY",
+        "SELL",
+        "WAIT"
+    ]:
+
+        raise ValueError(
+            f"Invalid decision: {decision}"
+        )
+
+    data["decision"] = decision
+
+    # --------------------------------------------------------
+    # SCORE
+    # --------------------------------------------------------
+
+    try:
+        score = int(
+            data["confidence_score"]
+        )
+
+    except Exception:
+
+        score = 0
+
+    score = max(
+        0,
+        min(10, score)
+    )
+
+    data["confidence_score"] = score
+
+    # --------------------------------------------------------
+    # HTF BIAS
+    # --------------------------------------------------------
+
+    bias = str(
+        data["bias_htf"]
+    ).lower()
+
+    if bias not in [
+        "bullish",
+        "bearish",
+        "range"
+    ]:
+
+        bias = "range"
+
+    data["bias_htf"] = bias
+
+    # ========================================================
+    # WAIT
+    # ========================================================
+
+    if decision == "WAIT":
+
+        data["entry"] = None
+        data["stop_loss"] = None
+        data["take_profit"] = []
+        data["rr"] = None
+
+        if not data["wait_reason"]:
+
+            data["wait_reason"] = (
+                "No sufficiently actionable setup was identified."
+            )
+
+        return data
+
+    # ========================================================
+    # BUY / SELL
+    # ========================================================
+
+    try:
+
+        entry = float(
+            data["entry"]
+        )
+
+        sl = float(
+            data["stop_loss"]
+        )
+
+    except Exception:
+
+        raise ValueError(
+            "BUY/SELL requires numeric entry and stop_loss"
+        )
+
+    tp = data["take_profit"]
+
+    if not isinstance(tp, list):
+
+        raise ValueError(
+            "take_profit must be a list"
+        )
+
+    tp_values = []
+
+    for value in tp:
+
+        if value is not None:
+
+            tp_values.append(
+                float(value)
+            )
+
+    if len(tp_values) < 2:
+
+        raise ValueError(
+            "BUY/SELL requires TP1 and TP2"
+        )
+
+    data["entry"] = entry
+    data["stop_loss"] = sl
+    data["take_profit"] = tp_values[:3]
+
+    # ========================================================
+    # CALCULATE RR OURSELVES
+    # ========================================================
+
+    risk = abs(
+        entry - sl
+    )
+
+    if risk <= 0:
+
+        raise ValueError(
+            "Invalid stop loss distance"
+        )
+
+    # TP2 is the main target
+    main_target = tp_values[1]
+
+    reward = abs(
+        main_target - entry
+    )
+
+    calculated_rr = (
+        reward / risk
+    )
+
+    data["rr"] = round(
+        calculated_rr,
+        2
+    )
+
+    # ========================================================
+    # DIRECTION VALIDATION
+    # ========================================================
+
+    if decision == "BUY":
+
+        if sl >= entry:
+
+            raise ValueError(
+                "BUY stop loss must be below entry"
+            )
+
+        if main_target <= entry:
+
+            raise ValueError(
+                "BUY TP2 must be above entry"
+            )
+
+    if decision == "SELL":
+
+        if sl <= entry:
+
+            raise ValueError(
+                "SELL stop loss must be above entry"
+            )
+
+        if main_target >= entry:
+
+            raise ValueError(
+                "SELL TP2 must be below entry"
+            )
+
+    # ========================================================
+    # MINIMUM RR
+    # ========================================================
+
+    if calculated_rr < 1.5:
+
+        data["decision"] = "WAIT"
+
+        data["entry"] = None
+        data["stop_loss"] = None
+        data["take_profit"] = []
+        data["rr"] = None
+
+        data["wait_reason"] = (
+            "The setup does not provide a realistic "
+            "minimum risk/reward of 1:1.5 to TP2."
+        )
+
+        return data
+
+    # ========================================================
+    # MINIMUM SCORE
+    # ========================================================
+
+    if score < 4:
+
+        data["decision"] = "WAIT"
+
+        data["entry"] = None
+        data["stop_loss"] = None
+        data["take_profit"] = []
+        data["rr"] = None
+
+        data["wait_reason"] = (
+            "The setup score is below the minimum "
+            "actionable threshold of 4/10."
+        )
+
+        return data
+
+    return data
+    # ============================================================
+# GEMINI ANALYSIS
+# ============================================================
+
+def analyze_charts():
+
+    charts = get_chart_files()
+
+    print("=" * 50)
+    print("GEMINI EUR/USD SCALPING ANALYSIS")
+    print("=" * 50)
+
+    contents = []
+
+    contents.append(
+        SYSTEM_PROMPT
+    )
+
+    contents.append(
+        "\nAnalyze the following EUR/USD charts together.\n"
+    )
+
+    # --------------------------------------------------------
+    # 1H
+    # --------------------------------------------------------
+
+    contents.append(
+        "CHART 1 — EUR/USD 1H"
+    )
+
+    contents.append(
+        load_image(
+            charts["1H"]
+        )
+    )
+
+    # --------------------------------------------------------
+    # 15M
+    # --------------------------------------------------------
+
+    contents.append(
+        "CHART 2 — EUR/USD 15M"
+    )
+
+    contents.append(
+        load_image(
+            charts["15M"]
+        )
+    )
+
+    # --------------------------------------------------------
+    # 5M
+    # --------------------------------------------------------
+
+    contents.append(
+        "CHART 3 — EUR/USD 5M"
+    )
+
+    contents.append(
+        load_image(
+            charts["5M"]
+        )
+    )
+
+    # --------------------------------------------------------
+    # 1M
+    # --------------------------------------------------------
+
+    contents.append(
+        "CHART 4 — EUR/USD 1M"
+    )
+
+    contents.append(
+        load_image(
+            charts["1M"]
+        )
+    )
+
+    contents.append(
+        """
+Now analyze all four charts together.
+
+First establish HTF bias.
+
+Then identify the best 5M setup.
+
+Then use 1M for entry timing.
+
+Calculate the 0-10 score.
+
+Apply the hard safety rules.
+
+Do not wait for a perfect setup.
+
+Return JSON only.
+"""
+    )
+
+    # ========================================================
+    # RETRY
+    # ========================================================
+
+    for attempt in range(1, 4):
+
         try:
+
+            print(
+                f"Gemini analysis attempt "
+                f"{attempt}/3"
+            )
 
             response = client.models.generate_content(
                 model=MODEL_NAME,
                 contents=contents,
+
                 config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    response_json_schema=schema,
+
                     temperature=0.2,
+
+                    response_mime_type="application/json",
+
+                    response_schema={
+                        "type": "OBJECT",
+
+                        "properties": {
+
+                            "decision": {
+                                "type": "STRING"
+                            },
+
+                            "confidence_score": {
+                                "type": "INTEGER"
+                            },
+
+                            "bias_htf": {
+                                "type": "STRING"
+                            },
+
+                            "setup_type": {
+                                "type": "STRING"
+                            },
+
+                            "entry": {
+                                "type": "NUMBER"
+                            },
+
+                            "stop_loss": {
+                                "type": "NUMBER"
+                            },
+
+                            "take_profit": {
+                                "type": "ARRAY",
+
+                                "items": {
+                                    "type": "NUMBER"
+                                }
+                            },
+
+                            "rr": {
+                                "type": "NUMBER"
+                            },
+
+                            "reasoning": {
+                                "type": "ARRAY",
+
+                                "items": {
+                                    "type": "STRING"
+                                }
+                            },
+
+                            "invalidation": {
+                                "type": "STRING"
+                            },
+
+                            "wait_reason": {
+                                "type": "STRING"
+                            }
+                        },
+
+                        "required": [
+                            "decision",
+                            "confidence_score",
+                            "bias_htf",
+                            "setup_type",
+                            "entry",
+                            "stop_loss",
+                            "take_profit",
+                            "rr",
+                            "reasoning",
+                            "invalidation",
+                            "wait_reason"
+                        ]
+                    }
                 )
             )
 
-            text = response.text
+            raw = response.text
 
-            if not text:
-                raise RuntimeError(
-                    "Gemini returned empty response"
-                )
+            print("\nRAW GEMINI RESPONSE:")
+            print(raw)
 
-            cleaned = clean_json(text)
+            cleaned = clean_json_text(
+                raw
+            )
 
-            data = json.loads(cleaned)
+            data = json.loads(
+                cleaned
+            )
 
-            return validate_result(data)
-
-        except Exception as error:
-
-            message = str(error)
+            data = validate_analysis(
+                data
+            )
 
             print(
-                f"Gemini error: {message}"
+                "\nFINAL DECISION:"
             )
 
-            if attempt < MAX_RETRIES:
+            print(
+                json.dumps(
+                    data,
+                    ensure_ascii=False,
+                    indent=2
+                )
+            )
 
-                delay = 30 * attempt
+            return data
 
-                print(
-                    f"Retrying in {delay} seconds..."
+        except Exception as e:
+
+            print(
+                f"\nGemini attempt "
+                f"{attempt} failed:"
+            )
+
+            print(
+                str(e)
+            )
+
+            if attempt < 3:
+
+                wait_time = (
+                    30 * attempt
                 )
 
-                time.sleep(delay)
+                print(
+                    f"Waiting "
+                    f"{wait_time} seconds..."
+                )
 
-            else:
+                time.sleep(
+                    wait_time
+                )
 
-                raise
+    raise RuntimeError(
+        "Gemini analysis failed "
+        "after 3 attempts."
+    )
 
 
-# =========================================================
+# ============================================================
 # MAIN
-# =========================================================
+# ============================================================
 
-def analyze_charts():
+if __name__ == "__main__":
 
-    print("=" * 55)
-    print("AYMANSCREEN PROFESSIONAL ANALYZER")
-    print("=" * 55)
+    result = analyze_charts()
 
     print(
-        f"Model: {MODEL_NAME}"
+        "\n" + "=" * 50
     )
 
     print(
-        "Pair: EUR/USD"
+        "ANALYSIS COMPLETE"
     )
 
     print(
-        "Timeframes: 1H / 15M / 5M / 1M"
+        "=" * 50
     )
-
-    print("=" * 55)
-
-    images = load_images()
-
-    print(
-        "Starting professional ICT/SMC analysis..."
-    )
-
-    print("=" * 55)
-
-    result = request_gemini(images)
-
-    print("=" * 55)
-    print("AYMANSCREEN ANALYSIS RESULT")
-    print("=" * 55)
 
     print(
         json.dumps(
             result,
-            indent=2,
-            ensure_ascii=False
+            ensure_ascii=False,
+            indent=2
         )
     )
-
-    print("=" * 55)
-    print("ANALYSIS COMPLETED")
-    print("=" * 55)
-
-    return result
-
-
-if __name__ == "__main__":
-    analyze_charts()

@@ -1,18 +1,24 @@
-name: Aymanscreen - EURUSD AI Analysis
+name: AYMANSCREEN 6-Hour Session
 
 on:
   workflow_dispatch:
 
 jobs:
-  analysis:
+  trading-session:
 
     runs-on: ubuntu-latest
 
-    timeout-minutes: 20
+    timeout-minutes: 360
+
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      GEMINI_MODEL: gemini-3.5-flash-lite
 
     steps:
 
-      - name: Download Project
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Python
@@ -20,27 +26,26 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Requirements
+      - name: Upgrade pip
         run: |
           python -m pip install --upgrade pip
+
+      - name: Install Python dependencies
+        run: |
           pip install -r requirements.txt
-          playwright install --with-deps chromium
 
-      - name: Capture EURUSD Charts
+      - name: Install Playwright browsers
         run: |
-          python snapshot.py
+          python -m playwright install --with-deps chromium
 
-      - name: Analyze Charts with Gemini 4 Hydrogen
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Start 6-hour session
         run: |
-          python ai_analyzer.py
+          python session.py
 
-      - name: Save Screenshots
+      - name: Upload charts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: EURUSD-Charts
           path: charts/
           if-no-files-found: warn
-          retention-days: 3

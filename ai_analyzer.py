@@ -477,10 +477,9 @@ or:
 "price touched support"
 
 A trade must be supported by the TOTAL market picture.
-
-==================================================
-BUY CONDITIONS
-==================================================
+# ============================================================
+# BUY CONDITIONS
+# ============================================================
 
 For BUY:
 
@@ -943,4 +942,333 @@ def generate_with_retry(contents):
                 raise RuntimeError("Gemini returned empty text")
 
             return text
-                             
+
+        except Exception as e:
+
+            last_error = e
+
+            error_text = str(e).lower()
+
+            retryable = (
+                "429" in error_text
+                or "503" in error_text
+                or "500" in error_text
+                or "timeout" in error_text
+                or "temporarily" in error_text
+                or "unavailable" in error_text
+                or "resource" in error_text
+            )
+
+            if attempt >= MAX_RETRIES or not retryable:
+                raise
+
+            wait_time = RETRY_DELAY * (2 ** (attempt - 1))
+
+            print(
+                f"Gemini request failed "
+                f"(attempt {attempt}/{MAX_RETRIES}). "
+                f"Retrying in {wait_time}s..."
+            )
+
+            time.sleep(wait_time)
+
+    raise last_error
+    # ============================================================
+# ANALYZE IMAGES
+# ============================================================
+
+def analyze_images(image_paths):
+    """
+    Analyze four EURUSD chart screenshots:
+
+    1H
+    15M
+    5M
+    1M
+    """
+
+    if not image_paths:
+        raise ValueError("No chart images supplied")
+
+    image_paths = list(image_paths)
+
+    print("=" * 60)
+    print("EURUSD MULTI-TIMEFRAME ANALYSIS")
+    print("=" * 60)
+
+    print(f"Images received: {len(image_paths)}")
+
+    for path in image_paths:
+        print(f" - {path}")
+
+    if len(image_paths) < 4:
+        raise ValueError(
+            f"Expected 4 chart images (1H, 15M, 5M, 1M), "
+            f"but received {len(image_paths)}"
+        )
+
+    contents = []
+
+    contents.append(
+        """
+Analyze these four EUR/USD charts.
+
+The images correspond to:
+
+IMAGE 1 = 1H
+IMAGE 2 = 15M
+IMAGE 3 = 5M
+IMAGE 4 = 1M
+
+Use the four timeframes together.
+
+Determine:
+
+- Higher-timeframe bias
+- Market structure
+- Liquidity
+- BOS
+- MSS
+- CHOCH
+- Displacement
+- FVG
+- OB
+- Support/resistance
+- Price Action
+- Entry zone
+- Stop-loss
+- Take-profit
+- Risk/reward
+- Timeframe alignment
+- Whether the setup is already too late
+
+Do not require every ICT/SMC concept.
+
+Do not enter from one isolated signal.
+
+Return exactly the JSON format requested by the system instructions.
+"""
+    )
+
+    for path in image_paths:
+
+        path = Path(path)
+
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Chart image not found: {path}"
+            )
+
+        try:
+            image_bytes = path.read_bytes()
+        except Exception as e:
+            raise RuntimeError(
+                f"Could not read image {path}: {e}"
+            )
+
+        mime_type = "image/png"
+
+        suffix = path.suffix.lower()
+
+        if suffix in (".jpg", ".jpeg"):
+            mime_type = "image/jpeg"
+
+        elif suffix == ".webp":
+            mime_type = "image/webp"
+
+        elif suffix == ".gif":
+            mime_type = "image/gif"
+
+        contents.append(
+            types.Part.from_bytes(
+                data=image_bytes,
+                mime_type=mime_type
+            )
+        )
+
+    print("Sending EURUSD charts to Gemini...")
+
+    raw_response = generate_with_retry(contents)
+
+    print("=" * 60)
+    print("RAW GEMINI RESPONSE")
+    print("=" * 60)
+    print(raw_response)
+
+    data = parse_json_response(raw_response)
+
+    data = normalize_signal(data)
+
+    if not validate_signal(data):
+
+        print("=" * 60)
+        print("SIGNAL VALIDATION FAILED")
+        print("=" * 60)
+
+        print(
+            json.dumps(
+                data,
+                indent=2,
+                ensure_ascii=False
+            )
+        )
+
+        return {
+            "signal": "WAIT",
+            "confidence": min(
+                float(data.get("confidence", 0)),
+                69
+            ),
+            "entry": 0,
+            "entry_min": 0,
+            "entry_max": 0,
+            "sl": 0,
+            "tp1": 0,
+            "tp2": 0,
+            "reason": (
+                "AI signal failed numerical validation "
+                "or confidence threshold."
+            ),
+            "setup": "Invalid signal",
+            "risk_reward": "N/A",
+            "timeframe_alignment": (
+                data.get(
+                    "timeframe_alignment",
+                    "Unknown"
+                )
+            ),
+            "invalidation": (
+                "Signal did not pass final validation."
+            ),
+        }
+
+    print("=" * 60)
+    print("VALID SIGNAL")
+    print("=" * 60)
+
+    print(
+        json.dumps(
+            data,
+            indent=2,
+            ensure_ascii=False
+        )
+    )
+
+    return data
+
+
+# ============================================================
+# FORMAT TELEGRAM MESSAGE
+# ============================================================
+
+def format_signal_message(signal):
+    """
+    Convert the final signal into a Telegram-friendly message.
+    """
+
+    signal = normalize_signal(signal)
+
+    direction = signal["signal"]
+    confidence = signal["confidence"]
+
+    reason = signal.get(
+        "reason",
+        "No reason provided."
+    )
+
+    setup = signal.get(
+        "setup",
+        "N/A"
+    )
+
+    alignment = signal.get(
+        "timeframe_alignment",
+        "N/A"
+    )
+
+    rr = signal.get(
+        "risk_reward",
+        "N/A"
+    )
+
+    invalidation = signal.get(
+        "invalidation",
+        "N/A"
+    )
+
+    if direction == "WAIT":
+
+        return (
+            "⏳ EUR/USD — WAIT\n\n"
+            f"Confidence: {confidence:.0f}%\n\n"
+            f"Reason:\n{reason}\n\n"
+            f"Setup:\n{setup}\n\n"
+            f"Timeframe Alignment:\n{alignment}\n\n"
+            f"Invalidation / Change Needed:\n{invalidation}"
+        )
+
+    entry = signal["entry"]
+    entry_min = signal["entry_min"]
+    entry_max = signal["entry_max"]
+    sl = signal["sl"]
+    tp1 = signal["tp1"]
+    tp2 = signal["tp2"]
+
+    emoji = "🟢" if direction == "BUY" else "🔴"
+
+    return (
+        f"{emoji} EUR/USD — {direction}\n\n"
+        f"Confidence: {confidence:.0f}%\n\n"
+        f"Entry: {entry:.5f}\n"
+        f"Entry Zone: {entry_min:.5f} → {entry_max:.5f}\n"
+        f"SL: {sl:.5f}\n"
+        f"TP1: {tp1:.5f}\n"
+        f"TP2: {tp2:.5f}\n\n"
+        f"RR: {rr}\n\n"
+        f"Setup:\n{setup}\n\n"
+        f"Reason:\n{reason}\n\n"
+        f"Timeframe Alignment:\n{alignment}\n\n"
+        f"Invalidation:\n{invalidation}"
+    )
+
+
+# ============================================================
+# MAIN
+# ============================================================
+
+if __name__ == "__main__":
+
+    import sys
+
+    if len(sys.argv) < 5:
+
+        print(
+            "Usage:\n"
+            "python ai_analyzer.py "
+            "1H.png 15M.png 5M.png 1M.png"
+        )
+
+        sys.exit(1)
+
+    image_paths = sys.argv[1:5]
+
+    try:
+
+        signal = analyze_images(image_paths)
+
+        print("\n")
+        print("=" * 60)
+        print("FINAL SIGNAL")
+        print("=" * 60)
+
+        print(format_signal_message(signal))
+
+    except Exception as e:
+
+        print("=" * 60)
+        print("ANALYSIS ERROR")
+        print("=" * 60)
+
+        print(str(e))
+
+        sys.exit(1)

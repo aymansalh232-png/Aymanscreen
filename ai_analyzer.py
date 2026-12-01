@@ -477,6 +477,7 @@ or:
 "price touched support"
 
 A trade must be supported by the TOTAL market picture.
+
 # ============================================================
 # BUY CONDITIONS
 # ============================================================
@@ -899,85 +900,11 @@ def validate_signal(data):
         if tp1 >= entry:
             return False
 
-        if tp2 >= entry:
-            return False
-
         if tp2 >= tp1:
             return False
 
     return True
-
-
-# ============================================================
-# GEMINI REQUEST
-# ============================================================
-
-def generate_with_retry(contents):
-    """
-    Send request to Gemini with retry handling.
-    """
-
-    last_error = None
-
-    for attempt in range(1, MAX_RETRIES + 1):
-
-        try:
-
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    temperature=0.15,
-                    response_mime_type="application/json",
-                ),
-            )
-
-            if not response:
-                raise RuntimeError("Empty response from Gemini")
-
-            text = getattr(response, "text", None)
-
-            if not text:
-                raise RuntimeError("Gemini returned empty text")
-
-            return text
-
-        except Exception as e:
-
-            last_error = e
-
-            error_text = str(e).lower()
-
-            retryable = (
-                "429" in error_text
-                or "503" in error_text
-                or "500" in error_text
-                or "timeout" in error_text
-                or "temporarily" in error_text
-                or "unavailable" in error_text
-                or "resource" in error_text
-            )
-
-            if attempt >= MAX_RETRIES or not retryable:
-                raise
-
-            wait_time = RETRY_DELAY * (2 ** (attempt - 1))
-
-            print(
-                f"Gemini request failed "
-                f"(attempt {attempt}/{MAX_RETRIES}). "
-                f"Retrying in {wait_time}s..."
-            )
-
-            time.sleep(wait_time)
-
-    raise last_error
-    # ============================================================
-# ANALYZE IMAGES
-# ============================================================
-
-def analyze_images(image_paths):
+    def analyze_images(image_paths):
     """
     Analyze four EURUSD chart screenshots:
 
@@ -987,7 +914,23 @@ def analyze_images(image_paths):
     1M
     """
 
-    if not image_paths:
+    # ========================================================
+    # PROTECTION AGAINST NoneType / INVALID IMAGE LIST
+    # ========================================================
+
+    if image_paths is None:
+        raise ValueError(
+            "image_paths is None. "
+            "snapshot.py did not provide chart image paths."
+        )
+
+    if not isinstance(image_paths, (list, tuple)):
+        raise TypeError(
+            f"image_paths must be a list or tuple, "
+            f"got {type(image_paths).__name__}"
+        )
+
+    if len(image_paths) == 0:
         raise ValueError("No chart images supplied")
 
     image_paths = list(image_paths)
@@ -1090,28 +1033,11 @@ Return exactly the JSON format requested by the system instructions.
 
     raw_response = generate_with_retry(contents)
 
-    print("=" * 60)
-    print("RAW GEMINI RESPONSE")
-    print("=" * 60)
-    print(raw_response)
-
     data = parse_json_response(raw_response)
 
     data = normalize_signal(data)
 
     if not validate_signal(data):
-
-        print("=" * 60)
-        print("SIGNAL VALIDATION FAILED")
-        print("=" * 60)
-
-        print(
-            json.dumps(
-                data,
-                indent=2,
-                ensure_ascii=False
-            )
-        )
 
         return {
             "signal": "WAIT",
@@ -1142,29 +1068,14 @@ Return exactly the JSON format requested by the system instructions.
             ),
         }
 
-    print("=" * 60)
-    print("VALID SIGNAL")
-    print("=" * 60)
-
-    print(
-        json.dumps(
-            data,
-            indent=2,
-            ensure_ascii=False
-        )
-    )
-
     return data
-
-
-# ============================================================
-# FORMAT TELEGRAM MESSAGE
-# ============================================================
-
-def format_signal_message(signal):
+    def format_signal_message(signal):
     """
     Convert the final signal into a Telegram-friendly message.
     """
+
+    if signal is None:
+        raise ValueError("Gemini returned None signal")
 
     signal = normalize_signal(signal)
 
@@ -1230,6 +1141,26 @@ def format_signal_message(signal):
         f"Timeframe Alignment:\n{alignment}\n\n"
         f"Invalidation:\n{invalidation}"
     )
+
+
+# ============================================================
+# COMPATIBILITY WITH SNAPSHOT.PY
+# ============================================================
+
+def signal_to_telegram(signal):
+    """
+    Compatibility wrapper used by snapshot.py.
+
+    snapshot.py calls signal_to_telegram(), while the original
+    formatter is named format_signal_message().
+    """
+
+    if signal is None:
+        raise ValueError(
+            "Cannot format Telegram message: signal is None"
+        )
+
+    return format_signal_message(signal)
 
 
 # ============================================================

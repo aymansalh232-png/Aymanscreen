@@ -23,9 +23,14 @@ TIMEFRAMES = {
 
 CHARTS_DIR = Path("charts")
 
+# MEDIUM RESOLUTION
+VIEWPORT_WIDTH = 1600
+VIEWPORT_HEIGHT = 900
+DEVICE_SCALE = 1.5
+
 PAGE_TIMEOUT = 60000
-CHART_WAIT = 12000
-SCREENSHOT_TIMEOUT = 30000
+CHART_WAIT = 15000
+SCREENSHOT_TIMEOUT = 45000
 
 RETRIES = 3
 
@@ -45,9 +50,7 @@ CHARTS_DIR.mkdir(
 # ==========================================
 
 def log(message):
-
     now = datetime.now().strftime("%H:%M:%S")
-
     print(f"[{now}] {message}", flush=True)
 
 
@@ -56,7 +59,6 @@ def log(message):
 # ==========================================
 
 def build_chart_url(interval):
-
     return (
         "https://www.tradingview.com/chart/"
         f"?symbol={SYMBOL}"
@@ -71,30 +73,20 @@ def build_chart_url(interval):
 def safe_click(page, selector, description):
 
     try:
-
         locator = page.locator(selector)
-
         count = locator.count()
 
         for index in range(min(count, 5)):
-
             item = locator.nth(index)
 
             if item.is_visible(timeout=1000):
-
                 item.click(timeout=2000)
-
                 log(f"Closed: {description}")
-
                 time.sleep(1)
-
                 return True
 
-    except Exception as error:
-
-        log(
-            f"Could not close {description}: {error}"
-        )
+    except Exception:
+        pass
 
     return False
 
@@ -107,103 +99,51 @@ def clean_page(page):
 
     log("Cleaning TradingView page...")
 
-    # محاولة إغلاق النوافذ المنبثقة
-
     try:
-
         page.keyboard.press("Escape")
-
         time.sleep(1)
-
         page.keyboard.press("Escape")
-
     except Exception:
         pass
 
-    # أزرار إغلاق الإعلانات والنوافذ
-
     close_selectors = [
-
         'button[aria-label="Close"]',
-
         'button[aria-label="close"]',
-
         '[role="dialog"] button[aria-label*="Close" i]',
-
         'button[data-name="close"]',
-
         '[class*="closeButton"]',
-
         '[class*="close-button"]'
-
     ]
 
     for selector in close_selectors:
-
-        safe_click(
-            page,
-            selector,
-            "popup"
-        )
-
-    # ملفات تعريف الارتباط Cookies
+        safe_click(page, selector, "popup")
 
     cookie_selectors = [
-
         "button:has-text(\"Don't allow\")",
-
         'button:has-text("Reject all")',
-
         'button:has-text("Reject")',
-
         'button:has-text("Decline")',
-
         'button:has-text("رفض الكل")',
-
         'button:has-text("رفض")'
-
     ]
 
     for selector in cookie_selectors:
-
-        if safe_click(
-            page,
-            selector,
-            "cookie banner"
-        ):
-
+        if safe_click(page, selector, "cookie banner"):
             break
 
-    # رسائل المساعدة
-
     help_selectors = [
-
         'button:has-text("Got it")',
-
         'button:has-text("OK")',
-
         'button:has-text("Understood")',
-
         'button:has-text("فهمت")',
-
         'button:has-text("حسناً")'
-
     ]
 
     for selector in help_selectors:
-
-        safe_click(
-            page,
-            selector,
-            "help message"
-        )
-
-    # محاولة أخيرة
+        safe_click(page, selector, "help message")
 
     try:
-
         page.keyboard.press("Escape")
-
     except Exception:
         pass
 
@@ -219,7 +159,6 @@ def clean_page(page):
 def capture_timeframe(browser, name, interval):
 
     image_path = CHARTS_DIR / f"EURUSD_{name}.png"
-
     url = build_chart_url(interval)
 
     for attempt in range(1, RETRIES + 1):
@@ -235,14 +174,13 @@ def capture_timeframe(browser, name, interval):
 
             context = browser.new_context(
                 viewport={
-                    "width": 1600,
-                    "height": 1000
+                    "width": VIEWPORT_WIDTH,
+                    "height": VIEWPORT_HEIGHT
                 },
-                device_scale_factor=1
+                device_scale_factor=DEVICE_SCALE
             )
 
             page = context.new_page()
-
             page.set_default_timeout(PAGE_TIMEOUT)
 
             log(f"Loading {name} page...")
@@ -254,35 +192,19 @@ def capture_timeframe(browser, name, interval):
             )
 
             if response:
+                log(f"{name} HTTP status: {response.status}")
 
-                log(
-                    f"{name} HTTP status: "
-                    f"{response.status}"
-                )
-
-            log(
-                f"Waiting for {name} chart..."
-            )
+            log(f"Waiting for {name} chart...")
 
             time.sleep(CHART_WAIT / 1000)
 
-            # تنظيف الصفحة
-
             clean_page(page)
 
-            # انتظار استقرار الشارت
-
-            log(
-                f"Waiting for {name} chart stability..."
-            )
+            log(f"Waiting for {name} chart stability...")
 
             time.sleep(3)
 
-            # التقاط الصورة
-
-            log(
-                f"Starting screenshot for {name}..."
-            )
+            log(f"Starting screenshot for {name}...")
 
             page.screenshot(
                 path=str(image_path),
@@ -291,20 +213,14 @@ def capture_timeframe(browser, name, interval):
                 timeout=SCREENSHOT_TIMEOUT
             )
 
-            log(
-                f"Screenshot finished for {name}."
-            )
+            log(f"Screenshot finished for {name}.")
 
             if not image_path.exists():
-
-                raise RuntimeError(
-                    "Screenshot file was not created"
-                )
+                raise RuntimeError("Screenshot file was not created")
 
             file_size = image_path.stat().st_size
 
             if file_size < 10000:
-
                 raise RuntimeError(
                     f"Screenshot too small: {file_size} bytes"
                 )
@@ -317,46 +233,26 @@ def capture_timeframe(browser, name, interval):
             return str(image_path)
 
         except PlaywrightTimeoutError as error:
-
-            log(
-                f"{name} timeout: {error}"
-            )
+            log(f"{name} timeout: {error}")
 
         except Exception as error:
-
-            log(
-                f"{name} capture error: {error}"
-            )
+            log(f"{name} capture error: {error}")
 
         finally:
 
             if context is not None:
-
                 try:
-
                     context.close()
-
-                    log(
-                        f"{name} context closed."
-                    )
-
+                    log(f"{name} context closed.")
                 except Exception as error:
-
-                    log(
-                        f"Context close warning: {error}"
-                    )
+                    log(f"Context close warning: {error}")
 
         if attempt < RETRIES:
-
-            log(
-                f"Retrying {name} in 5 seconds..."
-            )
-
+            log(f"Retrying {name} in 5 seconds...")
             time.sleep(5)
 
     raise RuntimeError(
-        f"Failed to capture {name} chart "
-        f"after {RETRIES} attempts"
+        f"Failed to capture {name} chart after {RETRIES} attempts"
     )
 
 
@@ -367,9 +263,7 @@ def capture_timeframe(browser, name, interval):
 def capture_all_timeframes(browser):
 
     log("=" * 50)
-
-    log("STARTING EURUSD CHART CAPTURE")
-
+    log("STARTING EURUSD MEDIUM RESOLUTION CAPTURE")
     log("=" * 50)
 
     captured_images = {}
@@ -385,13 +279,10 @@ def capture_all_timeframes(browser):
         captured_images[name] = image_path
 
     log("=" * 50)
-
     log("ALL CHARTS CAPTURED SUCCESSFULLY")
-
     log("=" * 50)
 
     for name, path in captured_images.items():
-
         log(f"{name}: {path}")
 
     return captured_images
@@ -404,6 +295,12 @@ def capture_all_timeframes(browser):
 def main():
 
     log("AYMANSCREEN STARTED")
+
+    log(
+        f"Resolution: "
+        f"{int(VIEWPORT_WIDTH * DEVICE_SCALE)}x"
+        f"{int(VIEWPORT_HEIGHT * DEVICE_SCALE)}"
+    )
 
     with sync_playwright() as playwright:
 
@@ -421,19 +318,11 @@ def main():
             images = capture_all_timeframes(browser)
 
             log("")
-
             log("CAPTURE TEST COMPLETED")
-
-            log(
-                f"Total images: {len(images)}"
-            )
-
-            log(
-                "Images are saved in the charts folder."
-            )
+            log(f"Total images: {len(images)}")
+            log("Images are saved in the charts folder.")
 
         finally:
-
             browser.close()
 
 
@@ -444,11 +333,8 @@ def main():
 if __name__ == "__main__":
 
     try:
-
         main()
 
     except Exception as error:
-
         log(f"FATAL ERROR: {error}")
-
         raise

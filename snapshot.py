@@ -3,6 +3,7 @@ import asyncio
 import time
 import json
 import requests
+import traceback
 
 from datetime import datetime
 
@@ -14,21 +15,24 @@ import ai_analyzer
 import trade_manager
 
 
-TG_TOKEN = os.getenv(
-    "TG_TOKEN"
-)
+# ============================================================
+# TELEGRAM
+# ============================================================
 
-TG_CHAT_ID = os.getenv(
-    "TG_CHAT_ID"
-)
+TG_TOKEN = os.getenv("TG_TOKEN")
+TG_CHAT_ID = os.getenv("TG_CHAT_ID")
 
 
-# ==========================================
-# EURUSD
-# ==========================================
+# ============================================================
+# EUR/USD
+# ============================================================
 
 SYMBOL = "FX:EURUSD"
 
+
+# ============================================================
+# SETTINGS
+# ============================================================
 
 SCAN_INTERVAL = int(
     os.getenv(
@@ -36,7 +40,6 @@ SCAN_INTERVAL = int(
         "600"
     )
 )
-
 
 MAX_RUNS = int(
     os.getenv(
@@ -46,9 +49,9 @@ MAX_RUNS = int(
 )
 
 
-# ==========================================
+# ============================================================
 # TIMEFRAMES
-# ==========================================
+# ============================================================
 
 TIMEFRAMES = [
     {
@@ -70,13 +73,11 @@ TIMEFRAMES = [
 ]
 
 
-# ==========================================
+# ============================================================
 # TELEGRAM MESSAGE
-# ==========================================
+# ============================================================
 
-def send_telegram_message(
-    message
-):
+def send_telegram_message(message):
 
     if not TG_TOKEN or not TG_CHAT_ID:
 
@@ -84,7 +85,7 @@ def send_telegram_message(
             "⚠️ Telegram secrets missing"
         )
 
-        return
+        return False
 
     url = (
         f"https://api.telegram.org/"
@@ -105,20 +106,37 @@ def send_telegram_message(
         )
 
         print(
-            f"Telegram: "
+            f"Telegram message: "
             f"{response.status_code}"
         )
+
+        if response.status_code != 200:
+
+            print(
+                "Telegram response:"
+            )
+
+            print(
+                response.text[:1000]
+            )
+
+            return False
+
+        return True
 
     except Exception as e:
 
         print(
-            f"❌ Telegram error: {e}"
+            f"❌ Telegram error: "
+            f"{type(e).__name__}: {e}"
         )
 
+        return False
 
-# ==========================================
+
+# ============================================================
 # TELEGRAM PHOTO
-# ==========================================
+# ============================================================
 
 def send_photo_to_telegram(
     image_bytes,
@@ -126,7 +144,12 @@ def send_photo_to_telegram(
 ):
 
     if not TG_TOKEN or not TG_CHAT_ID:
-        return
+
+        print(
+            "⚠️ Telegram secrets missing"
+        )
+
+        return False
 
     url = (
         f"https://api.telegram.org/"
@@ -159,20 +182,38 @@ def send_photo_to_telegram(
         )
 
         print(
-            f"📤 {label}: "
+            f"📤 Telegram photo {label}: "
             f"{response.status_code}"
         )
+
+        if response.status_code != 200:
+
+            print(
+                f"❌ Telegram photo response "
+                f"{label}:"
+            )
+
+            print(
+                response.text[:1000]
+            )
+
+            return False
+
+        return True
 
     except Exception as e:
 
         print(
-            f"❌ Photo error: {e}"
+            f"❌ Photo error {label}: "
+            f"{type(e).__name__}: {e}"
         )
 
+        return False
 
-# ==========================================
+
+# ============================================================
 # CAPTURE CHART
-# ==========================================
+# ============================================================
 
 async def capture_chart(
     browser,
@@ -194,13 +235,11 @@ async def capture_chart(
             f"📸 Capturing EUR/USD {label}..."
         )
 
-        context = (
-            await browser.new_context(
-                viewport={
-                    "width": 1280,
-                    "height": 800
-                }
-            )
+        context = await browser.new_context(
+            viewport={
+                "width": 1280,
+                "height": 800
+            }
         )
 
         page = await context.new_page()
@@ -221,7 +260,7 @@ async def capture_chart(
                 "Escape"
             )
 
-        except:
+        except Exception:
 
             pass
 
@@ -242,7 +281,9 @@ async def capture_chart(
             f"❌ {label} capture failed:"
         )
 
-        print(e)
+        print(
+            f"{type(e).__name__}: {e}"
+        )
 
         return None
 
@@ -250,12 +291,18 @@ async def capture_chart(
 
         if context:
 
-            await context.close()
+            try:
+
+                await context.close()
+
+            except Exception:
+
+                pass
 
 
-# ==========================================
+# ============================================================
 # CAPTURE ALL TIMEFRAMES
-# ==========================================
+# ============================================================
 
 async def capture_all():
 
@@ -292,14 +339,17 @@ async def capture_all():
 
         finally:
 
-            await browser.close()
+            try:
 
-    return results
+                await browser.close()
 
+            except Exception:
 
-# ==========================================
+                pass
+
+    # ============================================================
 # SAVE IMAGES
-# ==========================================
+# ============================================================
 
 def save_images(
     results
@@ -318,23 +368,76 @@ def save_images(
             f"charts/EURUSD_{label}.png"
         )
 
-        with open(
-            path,
-            "wb"
-        ) as f:
+        try:
 
-            f.write(image)
+            with open(
+                path,
+                "wb"
+            ) as f:
 
-        paths.append(
-            path
-        )
+                f.write(image)
+
+            paths.append(
+                path
+            )
+
+        except Exception as e:
+
+            print(
+                f"❌ Failed to save "
+                f"{label}: "
+                f"{type(e).__name__}: {e}"
+            )
 
     return paths
 
 
-# ==========================================
+# ============================================================
+# SAFE ERROR REPORT
+# ============================================================
+
+def report_error(
+    title,
+    error,
+    send_telegram=True
+):
+
+    error_type = type(error).__name__
+
+    error_message = str(error)
+
+    print()
+    print("====================================")
+    print(f"❌ {title}")
+    print("====================================")
+    print(
+        f"Error type: {error_type}"
+    )
+    print(
+        f"Error message: {error_message}"
+    )
+
+    print()
+    print("Traceback:")
+
+    traceback.print_exc()
+
+    if send_telegram:
+
+        telegram_text = (
+            f"⚠️ {title}\n\n"
+            f"Type: {error_type}\n"
+            f"Error: {error_message}"
+        )
+
+        send_telegram_message(
+            telegram_text[:4000]
+        )
+
+
+# ============================================================
 # RUN ONE CYCLE
-# ==========================================
+# ============================================================
 
 def run_cycle(
     cycle
@@ -356,25 +459,47 @@ def run_cycle(
     print("====================================")
 
 
-    # ==================================
+    # ========================================================
     # CAPTURE
-    # ==================================
+    # ========================================================
 
-    results = asyncio.run(
-        capture_all()
+    print()
+    print(
+        "📸 Starting chart capture..."
     )
 
+    try:
 
-    # ==================================
-    # CHECK 4 CHARTS
-    # ==================================
+        results = asyncio.run(
+            capture_all()
+        )
+
+    except Exception as e:
+
+        report_error(
+            "Chart capture failed",
+            e
+        )
+
+        return
+
+
+    # ========================================================
+    # CHECK CHARTS
+    # ========================================================
+
+    print()
+    print(
+        f"📊 Captured "
+        f"{len(results)}/4 charts"
+    )
 
     if len(results) != 4:
 
         message = (
             "⚠️ EUR/USD Scalping\n\n"
             f"Captured {len(results)}/4 charts.\n"
-            "Analysis skipped."
+            "Gemini analysis skipped."
         )
 
         print(message)
@@ -386,81 +511,197 @@ def run_cycle(
         return
 
 
-    # ==================================
+    # ========================================================
     # SEND SCREENSHOTS
-    # ==================================
+    # ========================================================
+
+    print()
+    print(
+        "📤 Sending charts to Telegram..."
+    )
+
+    telegram_photo_errors = 0
 
     for image, label in results:
 
-        send_photo_to_telegram(
+        ok = send_photo_to_telegram(
             image,
             label
         )
 
+        if not ok:
 
-    # ==================================
-    # SAVE SCREENSHOTS
-    # ==================================
+            telegram_photo_errors += 1
 
-    image_paths = save_images(
-        results
+    print(
+        f"📤 Telegram photo errors: "
+        f"{telegram_photo_errors}/4"
     )
 
 
-    # ==================================
-    # GEMINI
-    # ==================================
+    # ========================================================
+    # SAVE SCREENSHOTS
+    # ========================================================
 
     print()
-
     print(
-        "🤖 Sending 4 EUR/USD charts to Gemini..."
+        "💾 Saving screenshots..."
     )
 
     try:
 
-        signal = (
-            ai_analyzer.analyze_images(
-                image_paths
-            )
+        image_paths = save_images(
+            results
         )
 
     except Exception as e:
 
-        print(
-            f"❌ Gemini error: {e}"
-        )
-
-        send_telegram_message(
-            "⚠️ Gemini analysis failed."
+        report_error(
+            "Saving screenshots failed",
+            e
         )
 
         return
 
 
-    # ==================================
-    # TELEGRAM SIGNAL
-    # ==================================
+    if len(image_paths) != 4:
 
-    message = (
-        ai_analyzer.signal_to_telegram(
-            signal
+        error = RuntimeError(
+            f"Only {len(image_paths)}/4 "
+            f"images were saved."
         )
-    )
 
-    send_telegram_message(
-        message
-    )
+        report_error(
+            "Image preparation failed",
+            error
+        )
+
+        return
 
 
-    # ==================================
-    # TRADE MANAGER
-    # ==================================
+    # ========================================================
+    # GEMINI
+    # ========================================================
 
     print()
-
     print(
-        "🤖 Passing signal to Trade Manager..."
+        "🤖 Sending 4 EUR/USD charts "
+        "to Gemini..."
+    )
+
+    try:
+
+        signal = ai_analyzer.analyze_images(
+            image_paths
+        )
+
+        print()
+        print(
+            "✅ Gemini analysis received"
+        )
+
+        print(
+            "Signal object:"
+        )
+
+        try:
+
+            print(
+                json.dumps(
+                    signal,
+                    indent=2,
+                    ensure_ascii=False
+                )
+            )
+
+        except Exception:
+
+            print(signal)
+
+    except Exception as e:
+
+        report_error(
+            "Gemini analysis failed",
+            e
+        )
+
+        return
+
+
+    # ========================================================
+    # TELEGRAM SIGNAL
+    # ========================================================
+
+    print()
+    print(
+        "📨 Formatting Gemini signal..."
+    )
+
+    try:
+
+        message = (
+            ai_analyzer.signal_to_telegram(
+                signal
+            )
+        )
+
+        print()
+        print(
+            "📨 Telegram signal:"
+        )
+
+        print(message)
+
+    except Exception as e:
+
+        report_error(
+            "Signal formatting failed",
+            e
+        )
+
+        return
+
+
+    # ========================================================
+    # SEND SIGNAL
+    # ========================================================
+
+    print()
+    print(
+        "📤 Sending analysis to Telegram..."
+    )
+
+    try:
+
+        ok = send_telegram_message(
+            message
+        )
+
+        if not ok:
+
+            print(
+                "⚠️ Telegram analysis "
+                "message was not delivered."
+            )
+
+    except Exception as e:
+
+        report_error(
+            "Sending analysis to Telegram failed",
+            e
+        )
+
+        return
+
+
+    # ========================================================
+    # TRADE MANAGER
+    # ========================================================
+
+    print()
+    print(
+        "🤖 Passing signal "
+        "to Trade Manager..."
     )
 
     try:
@@ -469,29 +710,40 @@ def run_cycle(
             signal
         )
 
-    except Exception as e:
-
         print(
-            f"❌ Trade manager error: {e}"
+            "✅ Trade Manager completed"
         )
 
-        send_telegram_message(
-            "⚠️ Trade Manager error."
+    except Exception as e:
+
+        report_error(
+            "Trade Manager failed",
+            e
         )
 
         return
 
 
+    # ========================================================
+    # COMPLETE
+    # ========================================================
+
     print()
+    print(
+        "===================================="
+    )
 
     print(
         "✅ EUR/USD scalping cycle completed"
     )
 
-
-# ==========================================
+    print(
+        "===================================="
+    )
+    return results
+    # ============================================================
 # MAIN
-# ==========================================
+# ============================================================
 
 def main():
 
@@ -527,6 +779,7 @@ def main():
         "======================================"
     )
 
+    print()
 
     for cycle in range(
         1,
@@ -541,14 +794,19 @@ def main():
 
         except Exception as e:
 
-            print(
-                f"❌ Cycle error: {e}"
+            # =================================================
+            # IMPORTANT
+            # لا نخفي الخطأ الحقيقي
+            # =================================================
+
+            report_error(
+                "Unexpected bot error",
+                e
             )
 
-            send_telegram_message(
-                "⚠️ Unexpected bot error."
-            )
-
+        # =====================================================
+        # WAIT
+        # =====================================================
 
         if cycle < MAX_RUNS:
 
@@ -559,17 +817,31 @@ def main():
                 f"{SCAN_INTERVAL} seconds..."
             )
 
-            time.sleep(
-                SCAN_INTERVAL
-            )
+            try:
+
+                time.sleep(
+                    SCAN_INTERVAL
+                )
+
+            except KeyboardInterrupt:
+
+                print()
+                print(
+                    "🛑 Bot stopped by user."
+                )
+
+                return
 
 
     print()
-
     print(
         "🛑 EUR/USD scalping analyzer finished"
     )
 
+
+# ============================================================
+# START
+# ============================================================
 
 if __name__ == "__main__":
 

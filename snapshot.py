@@ -27,6 +27,8 @@ CHARTS_DIR = Path("charts")
 PAGE_TIMEOUT = 60000
 CHART_WAIT = 12000
 
+SCREENSHOT_TIMEOUT = 30000
+
 RETRIES = 3
 
 
@@ -62,7 +64,9 @@ def build_chart_url(interval):
         f"?symbol={SYMBOL}"
         f"&interval={interval}"
     )
-    # ==========================================
+
+
+# ==========================================
 # CAPTURE ONE TIMEFRAME
 # ==========================================
 
@@ -95,20 +99,41 @@ def capture_timeframe(browser, name, interval):
 
             page.set_default_timeout(PAGE_TIMEOUT)
 
-            page.goto(
+            log(f"Loading {name} page...")
+
+            response = page.goto(
                 url,
                 wait_until="domcontentloaded",
                 timeout=PAGE_TIMEOUT
             )
 
-            log(f"Waiting for {name} chart...")
+            if response:
 
-            time.sleep(CHART_WAIT)
+                log(
+                    f"{name} HTTP status: "
+                    f"{response.status}"
+                )
+
+            log(
+                f"{name} page loaded. "
+                f"Waiting {CHART_WAIT / 1000} seconds..."
+            )
+
+            time.sleep(CHART_WAIT / 1000)
+
+            log(f"{name} wait finished.")
+
+            log(f"Starting screenshot for {name}...")
 
             page.screenshot(
                 path=str(image_path),
                 full_page=False,
-                animations="disabled"
+                animations="disabled",
+                timeout=SCREENSHOT_TIMEOUT
+            )
+
+            log(
+                f"Screenshot command finished for {name}."
             )
 
             if not image_path.exists():
@@ -117,15 +142,17 @@ def capture_timeframe(browser, name, interval):
                     "Screenshot file was not created"
                 )
 
-            if image_path.stat().st_size < 10000:
+            file_size = image_path.stat().st_size
+
+            if file_size < 10000:
 
                 raise RuntimeError(
-                    "Screenshot file is unexpectedly small"
+                    f"Screenshot too small: {file_size} bytes"
                 )
 
             log(
                 f"{name} screenshot saved "
-                f"({image_path.stat().st_size} bytes)"
+                f"({file_size} bytes)"
             )
 
             return str(image_path)
@@ -146,23 +173,48 @@ def capture_timeframe(browser, name, interval):
 
             if context is not None:
 
-                context.close()
+                try:
+
+                    log(
+                        f"Closing {name} browser context..."
+                    )
+
+                    context.close()
+
+                    log(
+                        f"{name} context closed."
+                    )
+
+                except Exception as error:
+
+                    log(
+                        f"Context close warning: {error}"
+                    )
 
         if attempt < RETRIES:
+
+            log(
+                f"Retrying {name} in 5 seconds..."
+            )
 
             time.sleep(5)
 
     raise RuntimeError(
-        f"Failed to capture {name} chart after {RETRIES} attempts"
+        f"Failed to capture {name} chart "
+        f"after {RETRIES} attempts"
     )
-    # ==========================================
+
+
+# ==========================================
 # CAPTURE ALL TIMEFRAMES
 # ==========================================
 
 def capture_all_timeframes(browser):
 
     log("=" * 50)
+
     log("STARTING EURUSD CHART CAPTURE")
+
     log("=" * 50)
 
     captured_images = {}
@@ -178,7 +230,9 @@ def capture_all_timeframes(browser):
         captured_images[name] = image_path
 
     log("=" * 50)
+
     log("ALL CHARTS CAPTURED SUCCESSFULLY")
+
     log("=" * 50)
 
     for name, path in captured_images.items():
@@ -186,7 +240,9 @@ def capture_all_timeframes(browser):
         log(f"{name}: {path}")
 
     return captured_images
-    # ==========================================
+
+
+# ==========================================
 # MAIN
 # ==========================================
 
@@ -210,6 +266,7 @@ def main():
             images = capture_all_timeframes(browser)
 
             log("")
+
             log("CAPTURE TEST COMPLETED")
 
             log(
@@ -240,5 +297,3 @@ if __name__ == "__main__":
         log(f"FATAL ERROR: {error}")
 
         raise
-    
-    

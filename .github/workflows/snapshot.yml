@@ -1,15 +1,17 @@
-name: Aymanscreen - Capture Test
+name: Aymanscreen - EURUSD AI Analysis
 
 on:
   workflow_dispatch:
 
 jobs:
-  capture:
+  analysis:
+
     runs-on: ubuntu-latest
 
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
+
       - name: Download Project
         uses: actions/checkout@v4
 
@@ -27,6 +29,12 @@ jobs:
       - name: Capture EURUSD Charts
         run: |
           python snapshot.py
+
+      - name: Analyze Charts with Gemini 4 Hydrogen
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python ai_analyzer.py
 
       - name: Save Screenshots
         if: always()

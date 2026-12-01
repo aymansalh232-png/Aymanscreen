@@ -15,7 +15,9 @@ from telegram_sender import send_telegram, format_signal
 
 SESSION_HOURS = 6
 
-SESSION_SECONDS = SESSION_HOURS * 60 * 60
+SESSION_SECONDS = (
+    SESSION_HOURS * 60 * 60
+)
 
 ANALYSIS_INTERVAL_MINUTES = 5
 
@@ -23,7 +25,9 @@ ANALYSIS_INTERVAL_SECONDS = (
     ANALYSIS_INTERVAL_MINUTES * 60
 )
 
-STATE_FILE = Path("session_state.json")
+STATE_FILE = Path(
+    "session_state.json"
+)
 
 
 # =========================================================
@@ -33,6 +37,7 @@ STATE_FILE = Path("session_state.json")
 def load_state():
 
     if not STATE_FILE.exists():
+
         return {
             "last_signal_key": None
         }
@@ -64,15 +69,22 @@ def save_state(state):
     )
 
 
+# =========================================================
+# SIGNAL KEY
+# =========================================================
+
 def signal_key(data):
 
     return "|".join([
         str(data.get("decision")),
+        str(data.get("confidence_score")),
+        str(data.get("bias_htf")),
+        str(data.get("setup_type")),
         str(data.get("entry")),
-        str(data.get("sl")),
-        str(data.get("tp1")),
-        str(data.get("tp2")),
-        str(data.get("what_to_wait_for")),
+        str(data.get("stop_loss")),
+        str(data.get("take_profit")),
+        str(data.get("rr")),
+        str(data.get("wait_reason")),
         str(data.get("invalidation")),
     ])
 
@@ -84,8 +96,13 @@ def signal_key(data):
 def capture_charts():
 
     print("")
+
     print("=" * 60)
-    print("STARTING CHART CAPTURE")
+
+    print(
+        "STARTING CHART CAPTURE"
+    )
+
     print("=" * 60)
 
     result = subprocess.run(
@@ -113,53 +130,90 @@ def run_cycle(state):
     cycle_start = time.time()
 
     print("")
+
     print("=" * 60)
-    print("STARTING NEW ANALYSIS CYCLE")
+
+    print(
+        "STARTING NEW ANALYSIS CYCLE"
+    )
+
     print(
         datetime.now().strftime(
             "%Y-%m-%d %H:%M:%S"
         )
     )
+
     print("=" * 60)
+
+    # -----------------------------------------------------
+    # Capture charts
+    # -----------------------------------------------------
 
     capture_charts()
 
+    # -----------------------------------------------------
+    # Gemini analysis
+    # -----------------------------------------------------
+
     result = ai_analyzer.analyze_charts()
 
-    key = signal_key(result)
+    # -----------------------------------------------------
+    # Signal key
+    # -----------------------------------------------------
+
+    key = signal_key(
+        result
+    )
 
     previous = state.get(
         "last_signal_key"
     )
 
+    # -----------------------------------------------------
+    # Send only when signal changes
+    # -----------------------------------------------------
+
     if key != previous:
 
         print("")
+
         print(
-            "Signal changed -> sending Telegram"
+            "Signal changed -> "
+            "sending Telegram"
         )
 
         message = format_signal(
             result
         )
 
-        send_telegram(message)
+        send_telegram(
+            message
+        )
 
-        state["last_signal_key"] = key
+        state[
+            "last_signal_key"
+        ] = key
 
-        save_state(state)
+        save_state(
+            state
+        )
 
     else:
 
         print("")
+
         print(
             "Signal unchanged -> "
             "Telegram message skipped"
         )
 
-    elapsed = time.time() - cycle_start
+    elapsed = (
+        time.time() -
+        cycle_start
+    )
 
     print("")
+
     print(
         f"Cycle completed in "
         f"{elapsed:.1f} seconds"
@@ -174,7 +228,9 @@ def run_cycle(state):
 
 def main():
 
-    session_start = time.time()
+    session_start = (
+        time.time()
+    )
 
     session_end = (
         session_start +
@@ -184,12 +240,18 @@ def main():
     state = load_state()
 
     print("")
-    print("=" * 60)
-    print("AYMANSCREEN 6-HOUR SESSION")
+
     print("=" * 60)
 
     print(
-        f"Session length: {SESSION_HOURS} hours"
+        "AYMANSCREEN 6-HOUR SESSION"
+    )
+
+    print("=" * 60)
+
+    print(
+        f"Session length: "
+        f"{SESSION_HOURS} hours"
     )
 
     print(
@@ -212,33 +274,45 @@ def main():
 
     print("=" * 60)
 
+    # =====================================================
+    # SESSION START MESSAGE
+    # =====================================================
+
     try:
 
-        # Send session-start notification
         send_telegram(
             "🟦 AYMANSCREEN SESSION STARTED\n\n"
             "Pair: EUR/USD\n"
             "Duration: 6 hours\n"
-            "Analysis interval: 10 minutes\n"
+            f"Analysis interval: "
+            f"{ANALYSIS_INTERVAL_MINUTES} minutes\n"
+            f"Model: "
+            f"{ai_analyzer.MODEL_NAME}\n"
             "Automatic trading: OFF"
         )
 
     except Exception as error:
 
         print(
-            f"Telegram startup notification failed: "
-            f"{error}"
+            "Telegram startup "
+            f"notification failed: {error}"
         )
 
     cycle_number = 0
+
+    # =====================================================
+    # MAIN LOOP
+    # =====================================================
 
     while time.time() < session_end:
 
         cycle_number += 1
 
         print("")
+
         print(
-            f"SESSION CYCLE #{cycle_number}"
+            f"SESSION CYCLE "
+            f"#{cycle_number}"
         )
 
         try:
@@ -250,11 +324,22 @@ def main():
         except Exception as error:
 
             print("")
-            print("=" * 60)
-            print("CYCLE ERROR")
+
             print("=" * 60)
 
-            print(error)
+            print(
+                "CYCLE ERROR"
+            )
+
+            print("=" * 60)
+
+            print(
+                str(error)
+            )
+
+            # ------------------------------------------------
+            # Send error to Telegram
+            # ------------------------------------------------
 
             try:
 
@@ -266,11 +351,16 @@ def main():
             except Exception as telegram_error:
 
                 print(
-                    f"Telegram error notification "
-                    f"failed: {telegram_error}"
+                    "Telegram error "
+                    f"notification failed: "
+                    f"{telegram_error}"
                 )
 
             elapsed = 0
+
+        # ==================================================
+        # WAIT FOR NEXT CYCLE
+        # ==================================================
 
         remaining = (
             session_end -
@@ -278,6 +368,7 @@ def main():
         )
 
         if remaining <= 0:
+
             break
 
         sleep_time = min(
@@ -286,18 +377,30 @@ def main():
         )
 
         print("")
+
         print(
-            f"Waiting {sleep_time / 60:.1f} "
-            f"minutes until next analysis..."
+            f"Waiting "
+            f"{sleep_time / 60:.1f} "
+            f"minutes until "
+            f"next analysis..."
         )
 
         time.sleep(
             sleep_time
         )
 
+    # =====================================================
+    # SESSION FINISHED
+    # =====================================================
+
     print("")
+
     print("=" * 60)
-    print("6-HOUR SESSION FINISHED")
+
+    print(
+        "6-HOUR SESSION FINISHED"
+    )
+
     print("=" * 60)
 
     try:
@@ -311,10 +414,16 @@ def main():
     except Exception as error:
 
         print(
-            f"Telegram finish notification "
-            f"failed: {error}"
+            "Telegram finish "
+            f"notification failed: "
+            f"{error}"
         )
 
 
+# =========================================================
+# MAIN
+# =========================================================
+
 if __name__ == "__main__":
+
     main()

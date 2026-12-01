@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 from pathlib import Path
 
 from google import genai
@@ -7,99 +8,244 @@ from google.genai import types
 
 
 # ==========================================
-# SETTINGS
+# AYMANSCREEN CONFIGURATION
 # ==========================================
 
-MODEL_NAME = "gemini-3.8-flash"
+MODEL_NAME = "gemini-4-hydrogen"
 
 CHARTS_DIR = Path("charts")
 
-TIMEFRAMES = {
+CHART_FILES = {
     "1H": "EURUSD_1H.png",
     "15M": "EURUSD_15M.png",
     "5M": "EURUSD_5M.png",
-    "1M": "EURUSD_1M.png"
+    "1M": "EURUSD_1M.png",
 }
 
 MIN_CONFIDENCE = 70
 
-MAX_OUTPUT_TOKENS = 2500
+
+# ==========================================
+# SYSTEM INSTRUCTIONS
+# ==========================================
+
+SYSTEM_PROMPT = """
+You are AYMANSCREEN, a professional EUR/USD
+multi-timeframe trading analyst.
+
+Your analysis must combine:
+
+1. ICT concepts.
+2. Smart Money Concepts (SMC).
+3. Classic Price Action.
+4. Support and Resistance.
+5. Market Structure.
+6. Liquidity Analysis.
+7. Candlestick Analysis.
+8. Multi-Timeframe Confirmation.
+
+IMPORTANT DEFINITIONS:
+
+ORDER BLOCK:
+A price zone associated with the last opposing
+candle before a strong impulsive move that
+breaks market structure.
+
+FAIR VALUE GAP (FVG):
+A three-candle imbalance where price moves
+inefficiently and leaves an unfilled gap.
+
+BOS:
+Break of Structure. Price breaks an important
+previous swing high or swing low in the
+direction of the current trend.
+
+CHOCH:
+Change of Character. An early structural
+signal suggesting a possible trend change.
+
+LIQUIDITY:
+Areas where stop-loss orders are likely
+clustered, commonly above swing highs or
+below swing lows.
+
+LIQUIDITY SWEEP:
+Price temporarily takes liquidity beyond
+a high or low and then reverses.
+
+DISPLACEMENT:
+A strong impulsive price movement showing
+clear directional strength.
+
+PREMIUM:
+The upper half of a selected dealing range.
+
+DISCOUNT:
+The lower half of a selected dealing range.
+
+Do not confuse these concepts.
+
+GENERAL RULES:
+
+- Analyze only EUR/USD.
+- Use all four provided chart images.
+- Never invent prices or indicators.
+- If a price is unreadable, say so.
+- Do not assume a pattern exists without
+  visual evidence.
+- Do not force a trade.
+- WAIT is a valid result.
+- Preserve capital.
+- Never claim a trade is guaranteed.
+"""
 
 
 # ==========================================
-# LOG
+# ANALYSIS INSTRUCTIONS
 # ==========================================
 
-def log(message):
+ANALYSIS_PROMPT = """
+Analyze the four EUR/USD chart images.
+
+TIMEFRAMES:
+
+1H = Main market direction.
+15M = Intraday structure and setup.
+5M = Entry confirmation.
+1M = Precise entry timing.
+
+Follow this exact process:
+
+STEP 1 - HIGHER TIMEFRAME
+
+Analyze the 1H chart:
+
+- Overall trend.
+- Market structure.
+- BOS and CHOCH.
+- Important support and resistance.
+- Liquidity zones.
+- Order blocks.
+- Fair Value Gaps.
+
+STEP 2 - SETUP
+
+Analyze the 15M chart:
+
+- Is the market trending or ranging?
+- Is liquidity being targeted?
+- Is there a valid setup?
+- Is the setup consistent with 1H?
+
+STEP 3 - CONFIRMATION
+
+Analyze the 5M chart:
+
+- Entry confirmation.
+- Price action.
+- Displacement.
+- FVG or Order Block reaction.
+- Possible invalidation level.
+
+STEP 4 - ENTRY
+
+Analyze the 1M chart:
+
+- Is there a clear entry trigger?
+- Is the entry too late?
+- Is price too far from the planned entry?
+
+STEP 5 - FINAL DECISION
+
+Choose only one:
+
+BUY
+SELL
+WAIT
+
+A trade is acceptable only if:
+
+- The direction is reasonably supported.
+- Multiple timeframes agree.
+- There is a clear entry area.
+- Stop Loss has a logical location.
+- Risk-to-Reward is at least 1:1.5.
+- Estimated confidence is at least 70%.
+
+If these conditions are not met, choose WAIT.
+
+Do not invent an entry to satisfy the requirements.
+
+OUTPUT FORMAT:
+
+PAIR: EUR/USD
+
+1. MARKET DIRECTION:
+Bullish / Bearish / Neutral
+
+2. 1H ANALYSIS:
+Explain the main structure.
+
+3. 15M ANALYSIS:
+Explain the setup.
+
+4. 5M ANALYSIS:
+Explain confirmation.
+
+5. 1M ANALYSIS:
+Explain entry timing.
+
+6. ICT / SMC:
+Explain relevant concepts actually visible.
+
+7. FINAL DECISION:
+BUY / SELL / WAIT
+
+8. TRADE PLAN:
+
+Entry:
+Stop Loss:
+Take Profit 1:
+Take Profit 2:
+Risk to Reward:
+
+9. CONFIDENCE:
+Percentage from 0 to 100.
+
+10. REASONS:
+List the strongest reasons supporting
+the decision.
+
+11. INVALIDATION:
+Explain what would cancel the setup.
+
+12. FINAL NOTE:
+Explain whether the opportunity is ready
+or whether waiting is better.
+
+IMPORTANT:
+If confidence is below 70%, the final
+decision MUST be WAIT.
+"""
+# ==========================================
+# IMAGE LOADING
+# ==========================================
+
+def load_chart(timeframe, filename):
+
+    image_path = CHARTS_DIR / filename
+
+    if not image_path.exists():
+        raise FileNotFoundError(
+            f"Missing chart: {image_path}"
+        )
+
+    image_bytes = image_path.read_bytes()
 
     print(
-        f"[AI ANALYZER] {message}",
-        flush=True
+        f"Loaded {timeframe}: "
+        f"{len(image_bytes)} bytes"
     )
-
-
-# ==========================================
-# CHECK API KEY
-# ==========================================
-
-def create_client():
-
-    api_key = os.getenv("GEMINI_API_KEY")
-
-    if not api_key:
-
-        raise RuntimeError(
-            "GEMINI_API_KEY secret is missing"
-        )
-
-    return genai.Client(
-        api_key=api_key
-    )
-
-
-# ==========================================
-# CHECK CHART IMAGES
-# ==========================================
-
-def get_chart_images():
-
-    images = {}
-
-    for timeframe, filename in TIMEFRAMES.items():
-
-        image_path = CHARTS_DIR / filename
-
-        if not image_path.exists():
-
-            raise FileNotFoundError(
-                f"Missing chart: {filename}"
-            )
-
-        if image_path.stat().st_size < 10000:
-
-            raise RuntimeError(
-                f"Chart image is too small: {filename}"
-            )
-
-        images[timeframe] = image_path
-
-        log(
-            f"Loaded {timeframe}: "
-            f"{image_path.stat().st_size} bytes"
-        )
-
-    return images
-
-
-# ==========================================
-# READ IMAGE
-# ==========================================
-
-def load_image(image_path):
-
-    with open(image_path, "rb") as file:
-
-        image_bytes = file.read()
 
     return types.Part.from_bytes(
         data=image_bytes,
@@ -108,215 +254,82 @@ def load_image(image_path):
 
 
 # ==========================================
-# ANALYSIS PROMPT
-# ==========================================
-
-SYSTEM_PROMPT = """
-You are an advanced professional EUR/USD
-multi-timeframe scalping analyst.
-
-Your task is to analyze four TradingView charts
-together and identify high-quality trading setups.
-
-You must combine:
-
-1. ICT concepts.
-2. Smart Money Concepts (SMC).
-3. Classical Price Action.
-4. Classical Technical Analysis.
-5. Market Structure.
-6. Liquidity Analysis.
-7. Multi-Timeframe Confluence.
-
-IMPORTANT:
-
-The provided charts are ordered as:
-
-1H = Higher timeframe direction.
-15M = Market structure and liquidity.
-5M = Setup identification.
-1M = Entry timing and confirmation.
-
-Do not analyze each chart independently.
-Connect all timeframes into one coherent analysis.
-
-Do not invent prices, levels, candles or indicators.
-If a price cannot be read clearly, say so.
-
-Do not assume that every ICT or SMC concept
-must appear in every trade.
-
-Use concepts only when supported by the charts.
-"""
-# ==========================================
-# FULL ANALYSIS INSTRUCTIONS
-# ==========================================
-
-ANALYSIS_PROMPT = """
-
-Analyze the four EUR/USD charts.
-
-Follow this exact structure:
-
-SECTION 1 - MARKET DIRECTION
-
-- Overall direction.
-- 1H trend.
-- 15M structure.
-- Is the market bullish, bearish or ranging?
-
-SECTION 2 - ICT AND SMC
-
-Check for:
-
-- BOS.
-- CHOCH.
-- Order Blocks.
-- Fair Value Gaps.
-- Liquidity Pools.
-- Buy Side Liquidity.
-- Sell Side Liquidity.
-- Liquidity Sweeps.
-- Premium and Discount.
-- Displacement.
-
-Explain which concepts are actually visible.
-
-SECTION 3 - PRICE ACTION
-
-Analyze:
-
-- Candlestick behavior.
-- Rejection candles.
-- Engulfing patterns.
-- Support and resistance.
-- Breakouts and retests.
-- Momentum.
-
-SECTION 4 - MULTI-TIMEFRAME AGREEMENT
-
-Explain whether 1H, 15M, 5M and 1M
-agree with each other.
-
-Identify any conflicts.
-
-SECTION 5 - SCALPING OPPORTUNITY
-
-Search for a possible trade.
-
-A trade should preferably have:
-
-- A clear market direction.
-- A logical liquidity target.
-- A meaningful structure confirmation.
-- A reasonable entry location.
-- A logical stop loss.
-- A favorable risk/reward ratio.
-
-Do not require every ICT or SMC condition.
-
-SECTION 6 - FINAL DECISION
-
-Return exactly one decision:
-
-BUY
-SELL
-WAIT
-
-Confidence: XX%
-
-If confidence is below 70%, decision MUST be WAIT.
-
-If the charts are unclear or insufficient,
-decision MUST be WAIT.
-
-For BUY or SELL provide:
-
-Entry:
-Stop Loss:
-Take Profit 1:
-Take Profit 2:
-Risk/Reward:
-Confidence:
-
-Explain the reasons briefly.
-
-If WAIT, explain what confirmation is missing.
-
-IMPORTANT RULES:
-
-- Never invent exact market prices.
-- Do not provide fake precision.
-- Do not force a trade.
-- Never claim certainty.
-- A confidence score is an analytical estimate,
-  not a statistical probability of winning.
-- Do not execute trades.
-- Preserve capital as the highest priority.
-
-Write the final analysis in clear Arabic.
-"""
-
-
-# ==========================================
-# ANALYZE CHARTS
+# GEMINI ANALYSIS
 # ==========================================
 
 def analyze_charts():
 
-    log("Starting Gemini analysis...")
+    api_key = os.getenv("GEMINI_API_KEY")
 
-    client = create_client()
-
-    images = get_chart_images()
-
-    contents = [
-
-        SYSTEM_PROMPT,
-
-        ANALYSIS_PROMPT,
-
-        "CHART 1: EUR/USD 1H",
-        load_image(images["1H"]),
-
-        "CHART 2: EUR/USD 15M",
-        load_image(images["15M"]),
-
-        "CHART 3: EUR/USD 5M",
-        load_image(images["5M"]),
-
-        "CHART 4: EUR/USD 1M",
-        load_image(images["1M"])
-
-    ]
-
-    log("Sending four charts to Gemini...")
-
-    response = client.models.generate_content(
-
-        model=MODEL_NAME,
-
-        contents=contents,
-
-        config=types.GenerateContentConfig(
-
-            temperature=0.2,
-
-            max_output_tokens=MAX_OUTPUT_TOKENS
-
+    if not api_key:
+        raise RuntimeError(
+            "GEMINI_API_KEY is missing!"
         )
 
+    print("=" * 50)
+    print("AYMANSCREEN AI ANALYZER STARTED")
+    print("=" * 50)
+
+    print(f"Model: {MODEL_NAME}")
+
+    client = genai.Client(
+        api_key=api_key
+    )
+
+    chart_parts = []
+
+    for timeframe, filename in CHART_FILES.items():
+
+        print(f"Loading {timeframe} chart...")
+
+        chart = load_chart(
+            timeframe,
+            filename
+        )
+
+        chart_parts.append(
+            types.Part.from_text(
+                text=f"EUR/USD {timeframe} chart:"
+            )
+        )
+
+        chart_parts.append(chart)
+
+    contents = [
+        types.Part.from_text(
+            text=SYSTEM_PROMPT
+        ),
+        *chart_parts,
+        types.Part.from_text(
+            text=ANALYSIS_PROMPT
+        )
+    ]
+
+    print("=" * 50)
+    print("Sending four charts to Gemini...")
+    print("=" * 50)
+
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            temperature=0.2,
+            max_output_tokens=3000
+        )
     )
 
     result = response.text
 
     if not result:
-
         raise RuntimeError(
-            "Gemini returned an empty response"
+            "Gemini returned an empty response."
         )
 
-    log("Gemini analysis completed.")
+    print("=" * 50)
+    print("GEMINI ANALYSIS COMPLETED")
+    print("=" * 50)
+
+    print(result)
 
     return result
 
@@ -327,34 +340,25 @@ def analyze_charts():
 
 def main():
 
-    log("AYMANSCREEN AI ANALYZER STARTED")
-
-    analysis = analyze_charts()
-
-    print("\n")
-    print("=" * 50)
-    print("GEMINI EURUSD ANALYSIS")
-    print("=" * 50)
-
-    print(analysis)
-
-    print("=" * 50)
-
-    return analysis
-
-
-# ==========================================
-# ENTRY POINT
-# ==========================================
-
-if __name__ == "__main__":
-
     try:
 
-        main()
+        analyze_charts()
+
+        print("=" * 50)
+        print("AYMANSCREEN FINISHED SUCCESSFULLY")
+        print("=" * 50)
 
     except Exception as error:
 
-        log(f"ERROR: {error}")
+        print("=" * 50)
+        print("AYMANSCREEN ERROR")
+        print("=" * 50)
 
-        sys.exit(1)
+        print(type(error).__name__)
+        print(str(error))
+
+        raise
+
+
+if __name__ == "__main__":
+    main()

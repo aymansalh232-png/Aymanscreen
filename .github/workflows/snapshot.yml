@@ -1,4 +1,4 @@
-name: BTCUSD Auto Scalping
+name: EURUSD Auto Scalping
 
 on:
   workflow_dispatch:
@@ -26,29 +26,33 @@ jobs:
           playwright install chromium
           playwright install-deps chromium
 
-      - name: Run BTCUSD Scalping Bot
+      - name: Run EURUSD Scalping Bot
         env:
 
           # =========================
           # GEMINI
           # =========================
+
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: gemini-3.5-flash-lite
 
           # =========================
           # TELEGRAM
           # =========================
+
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
 
           # =========================
           # AI
           # =========================
+
           MIN_CONFIDENCE: "70"
 
           # =========================
           # SCALPING
           # =========================
+
           # 300 = 5 دقائق
           SCAN_INTERVAL: "300"
 
@@ -58,6 +62,7 @@ jobs:
           # =========================
           # TRADING
           # =========================
+
           # تحليل فقط حاليًا
           TRADING_ENABLED: "false"
 

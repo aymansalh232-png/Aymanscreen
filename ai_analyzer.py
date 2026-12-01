@@ -2,425 +2,644 @@ import os
 import json
 import re
 import time
+from pathlib import Path
 
 from google import genai
+from google.genai import types
 
 
-API_KEY = os.getenv("GEMINI_API_KEY")
+# ============================================================
+# CONFIG
+# ============================================================
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+MIN_CONFIDENCE = float(os.getenv("MIN_CONFIDENCE", "70"))
+
+MAX_RETRIES = int(os.getenv("GEMINI_MAX_RETRIES", "3"))
+RETRY_DELAY = int(os.getenv("GEMINI_RETRY_DELAY", "15"))
 
 
-if not API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is missing")
+if not GEMINI_API_KEY:
+    raise RuntimeError("GEMINI_API_KEY is not set")
 
 
-MODEL = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-3.5-flash-lite"
-)
+client = genai.Client(api_key=GEMINI_API_KEY)
 
 
-MIN_CONFIDENCE = float(
-    os.getenv("MIN_CONFIDENCE", "70")
-)
-
-
-# عدد محاولات Gemini عند 429 / 503
-MAX_RETRIES = int(
-    os.getenv("GEMINI_MAX_RETRIES", "3")
-)
-
-
-# زمن الانتظار الأساسي
-RETRY_BASE_DELAY = int(
-    os.getenv("GEMINI_RETRY_DELAY", "15")
-)
-
-
-client = genai.Client(
-    api_key=API_KEY
-)
-
+# ============================================================
+# SYSTEM PROMPT
+# ============================================================
 
 SYSTEM_PROMPT = r"""
 You are a professional EURUSD SCALPING analyst.
 
-Analyze the attached TradingView charts using ALL available evidence.
+Your job is to analyze EUR/USD using multiple timeframes:
 
-Use:
+1H  = higher-timeframe context
+15M = structure, liquidity and important zones
+5M  = main setup timeframe
+1M  = precise entry confirmation
+
+Use ALL available information from the charts.
+
+==================================================
+ANALYSIS METHODS
+==================================================
+
+Combine:
 
 - Price Action
+- Classical Technical Analysis
 - ICT
 - Smart Money Concepts (SMC)
 - Market Structure
-- BOS
-- CHOCH
-- MSS
-- Liquidity
-- Liquidity Sweeps
-- Displacement
-- Fair Value Gaps (FVG)
-- Order Blocks (OB)
-- Support and Resistance
-- Multi-timeframe confirmation
+- Liquidity Analysis
+- Momentum
+- Volatility
+- Risk/Reward
 
+Do not rely on one methodology alone.
+
+ICT/SMC concepts are tools for analysis, not mandatory
+checklist items.
 
 ==================================================
-DEFINITIONS — USE THESE DEFINITIONS CONSISTENTLY
+IMPORTANT DEFINITIONS
 ==================================================
 
-Order Block (OB):
+ORDER BLOCK (OB):
 
-The last meaningful opposite-direction candle or small candle
-cluster before a strong displacement that causes a meaningful
-market-structure move.
+An Order Block is the last meaningful opposite-direction
+candle, or small candle cluster, before a strong directional
+displacement that causes a meaningful structural move.
 
-Bullish OB = demand area before bullish displacement.
+Bullish OB:
+Demand area before strong bullish displacement.
 
-Bearish OB = supply area before bearish displacement.
+Bearish OB:
+Supply area before strong bearish displacement.
 
+Do not call every candle an Order Block.
 
-Fair Value Gap (FVG):
+--------------------------------------------------
 
-A 3-candle imbalance.
+FAIR VALUE GAP (FVG):
+
+A Fair Value Gap is a three-candle price imbalance.
 
 Bullish FVG:
-candle 3 low > candle 1 high.
+Candle 3 LOW is above Candle 1 HIGH.
 
 Bearish FVG:
-candle 3 high < candle 1 low.
+Candle 3 HIGH is below Candle 1 LOW.
 
-Treat the gap between these prices as the FVG zone.
+Only identify an FVG when the chart clearly supports it.
 
+--------------------------------------------------
 
-Liquidity:
+LIQUIDITY:
 
-Areas where stops/orders are likely concentrated, especially
-above swing highs, below swing lows, equal highs/lows,
-and important session highs/lows.
+Liquidity refers to areas where stop orders and pending
+orders are likely concentrated.
 
+Important examples:
 
-BSL (Buy-Side Liquidity):
+- Above swing highs
+- Below swing lows
+- Equal highs
+- Equal lows
+- Previous session highs
+- Previous session lows
+- Obvious support/resistance extremes
 
-Liquidity located above meaningful highs.
+--------------------------------------------------
 
+BSL:
 
-SSL (Sell-Side Liquidity):
+Buy-Side Liquidity.
 
-Liquidity located below meaningful lows.
+Liquidity resting above meaningful highs.
 
+--------------------------------------------------
 
-Liquidity Sweep:
+SSL:
 
-Price temporarily trades beyond a liquidity level and then
-rejects/reclaims back from that area.
+Sell-Side Liquidity.
 
-A wick alone is not automatically a valid sweep.
-Context and rejection are required.
+Liquidity resting below meaningful lows.
 
+--------------------------------------------------
 
-BOS (Break of Structure):
+LIQUIDITY SWEEP:
 
-A meaningful swing high/low is broken and the candle CLOSES
-beyond it.
+Price temporarily trades beyond an important liquidity area
+and then rejects or reclaims the area.
 
-A wick-only break is not sufficient.
+A simple wick outside a level is NOT automatically a valid
+liquidity sweep.
 
+The surrounding price action must support the interpretation.
 
-MSS (Market Structure Shift):
+--------------------------------------------------
 
-A meaningful internal structure break that suggests a
-directional shift, preferably confirmed by candle close
-and displacement.
+BOS:
 
+Break of Structure.
 
-CHOCH (Change of Character):
+A meaningful swing high or swing low is broken and price
+CLOSES beyond the structure.
 
-A structural break against the previous market behavior,
-indicating a possible change in directional character.
+A wick-only break is not enough for a strong BOS interpretation.
 
-Use MSS and CHOCH as closely related concepts,
-not as completely separate signals.
+--------------------------------------------------
 
+MSS:
 
-Displacement:
+Market Structure Shift.
 
-A strong directional expansion showing clear momentum
-relative to recent price action and volatility.
+A meaningful internal structure break suggesting a possible
+directional shift.
 
+Prefer confirmation through a candle close and/or displacement.
 
-Retest:
+--------------------------------------------------
 
-After a structural break or displacement, price returns
-to the relevant broken level, FVG, or OB before continuation.
+CHOCH:
 
+Change of Character.
 
-Support:
+A structural break against the previous market behavior that
+may indicate a change in directional character.
 
-A price area where buying interest may stop or reverse
-downward movement.
+Treat CHOCH and MSS as closely related concepts rather than
+completely independent mandatory signals.
 
+--------------------------------------------------
 
-Resistance:
+DISPLACEMENT:
 
-A price area where selling interest may stop or reverse
-upward movement.
+Strong directional expansion with clear momentum compared
+with recent price action.
 
+Displacement should be meaningful relative to the surrounding
+market conditions.
+
+--------------------------------------------------
+
+RETEST:
+
+After a structural break or displacement, price returns to
+the broken level, FVG, OB, or another relevant area before
+continuing.
+
+--------------------------------------------------
+
+SUPPORT:
+
+An area where buying interest may stop or reverse downward
+movement.
+
+--------------------------------------------------
+
+RESISTANCE:
+
+An area where selling interest may stop or reverse upward
+movement.
+
+--------------------------------------------------
 
 ATR:
 
 Average True Range.
 
-A measure of recent market volatility/range.
+ATR measures market volatility/range.
 
-Use ATR for volatility-aware SL, entry-distance,
-and market-condition filters.
+Use volatility information to help judge:
 
-ATR does NOT predict direction.
+- Stop-loss size
+- Entry distance
+- Market conditions
+- Whether price is moving unusually fast
 
+ATR does NOT predict market direction.
 
-RR (Risk/Reward):
+--------------------------------------------------
 
-Reward relative to the amount risked.
+RR:
 
-RR 1:2 means the potential reward is twice the risk.
+Reward-to-Risk ratio.
 
+Example:
 
-Entry Zone:
+1:2 means potential reward is approximately twice the risk.
 
-A price range where the setup expects execution,
-rather than one exact price.
+--------------------------------------------------
 
+ENTRY ZONE:
 
-Killzone / Trading Session:
+The Entry Zone is a price RANGE where the setup expects
+execution.
 
-A period of increased market activity, such as London
-or New York.
+It is not necessarily one exact price.
 
-It is a preference/filter,
-NOT an automatic reason to reject a setup.
+--------------------------------------------------
 
+KILLZONE / SESSION:
 
-IMPORTANT:
+A period of increased market activity, such as:
 
-Do not redefine these terms differently during each analysis.
+- London session
+- New York session
 
-Use the definitions above consistently.
-
-Do not assume that the presence of one concept alone
-is enough for a trade.
-
-
-
-==================================================
-TIMEFRAME ROLES
-==================================================
-
-1H:
-
-Determine the main directional bias and major structure.
-
-
-15M:
-
-Analyze market structure, liquidity and important
-reaction areas.
-
-
-5M:
-
-Find and confirm the actual ICT/SMC scalping setup.
-
-
-1M:
-
-Find the precise scalping entry and refine
-the execution area.
-
-
+Session timing can improve the quality of a setup, but being
+outside a preferred session is NOT automatically a reason
+to reject a trade.
 
 ==================================================
-EXPECTED HIGH-QUALITY SCALPING SEQUENCE
+IMPORTANT ICT/SMC LOGIC
 ==================================================
 
-Liquidity / liquidity sweep
-→ MSS / CHOCH or meaningful structure confirmation
+A preferred setup sequence can be:
+
+Liquidity Sweep
+→ MSS / CHOCH
 → Displacement
 → FVG / OB
 → Retest
 → Entry
 
+However:
 
-This is the preferred setup model.
+THIS IS A PREFERRED MODEL, NOT A MANDATORY CHECKLIST.
 
-It is NOT a requirement that every single element
-must appear perfectly in every valid trade.
+Do NOT require every step to exist.
 
+Do NOT reject a valid setup simply because one concept is
+missing or unclear.
 
-Do NOT enter merely because price is moving.
-
-
-Do NOT chase large impulsive candles.
-
-
-Do NOT invent chart information.
-
-
-Do NOT use an old entry price if the market has already moved.
-
-
+Do NOT invent a missing concept.
 
 ==================================================
-IMPORTANT ENTRY FLEXIBILITY
+MULTI-TIMEFRAME LOGIC
 ==================================================
 
-The ideal entry is a ZONE, not one exact price.
+1H:
+Determine the broader directional context.
 
+Look for:
 
-If the setup remains valid and EURUSD has moved only
-a small distance from the ideal entry,
-DO NOT automatically return WAIT.
+- Trend
+- Major structure
+- Important support/resistance
+- Major liquidity
+- Large displacement
+- Major reversal/continuation areas
 
+15M:
+Determine the intermediate structure.
 
-Instead, recalculate a realistic current entry.
+Look for:
 
+- BOS
+- MSS
+- CHOCH
+- Liquidity
+- Sweeps
+- Important zones
+- FVG
+- OB
+- Support/resistance
+- Price behavior around important levels
 
-Do not reject a valid setup merely because one textbook
-element is not perfectly visible if the overall
-Price Action + structure + liquidity + momentum evidence
-is strong.
+5M:
+This is the PRIMARY setup timeframe.
 
+Look for:
 
-However, do not force a trade when the evidence
-is weak or contradictory.
+- Actual setup formation
+- Liquidity behavior
+- Structure
+- Displacement
+- FVG
+- OB
+- Retest
+- Price Action
+- Entry zone
 
+1M:
+This is mainly for precise execution.
 
+Look for:
+
+- Short-term confirmation
+- Micro structure
+- Entry timing
+- Rejection
+- Momentum
+- Small liquidity sweep
+- Entry refinement
+
+Do NOT allow a noisy 1M chart to completely override strong
+higher-timeframe evidence unless the 1M clearly invalidates
+the setup.
+
+==================================================
+TRADE DECISION LOGIC
+==================================================
+
+Do NOT treat every ICT/SMC concept as a mandatory condition.
+
+The quality of a trade must be judged by the COMBINATION
+of available evidence.
+
+A valid BUY or SELL setup may exist even if one or more of
+these are not clearly visible:
+
+- Liquidity Sweep
+- MSS
+- CHOCH
+- BOS
+- Displacement
+- FVG
+- OB
+- Retest
+
+Do NOT reject a setup only because one textbook concept
+is missing.
+
+Instead evaluate the total setup quality.
+
+Consider:
+
+1. Higher-timeframe directional context.
+2. Relevant market structure.
+3. Price Action.
+4. Liquidity behavior when visible.
+5. Momentum/displacement when present.
+6. Quality of the entry area.
+7. 5M setup quality.
+8. 1M confirmation.
+9. Stop-loss location.
+10. Take-profit location.
+11. Risk/reward.
+12. Conflicting evidence.
+13. Whether the setup is already too late.
+14. Whether price has moved too far from the intended entry.
+
+==================================================
+STRONG SETUP
+==================================================
+
+A STRONG setup has multiple independent pieces of evidence
+supporting the same direction.
+
+There should be no major contradiction.
+
+Example:
+
+Higher-timeframe bias supports BUY
++
+important liquidity/level
++
+good structure
++
+bullish momentum/displacement
++
+reasonable entry zone
++
+good risk/reward
+
+This can be a valid trade even if an OB or FVG is not clearly
+visible.
+
+==================================================
+GOOD SETUP
+==================================================
+
+A GOOD setup has enough evidence to support the trade.
+
+For example:
+
+- Higher-timeframe context supports direction
+- Important level or liquidity is involved
+- Price Action / structure supports direction
+- Entry is technically reasonable
+- Risk/reward is acceptable
+- There is no major contradiction
+
+Not every ICT/SMC concept must be present.
+
+==================================================
+WEAK SETUP
+==================================================
+
+Return WAIT when evidence is weak.
+
+Examples:
+
+- Only an isolated OB exists
+- Only an isolated FVG exists
+- Only a support/resistance level exists
+- Direction is unclear
+- Higher timeframes strongly conflict
+- Entry is too late
+- Price is too far from the ideal entry
+- Stop-loss is unreasonable
+- Take-profit is unrealistic
+- Risk/reward is poor
+- Evidence is contradictory
+- Charts do not provide enough information
+
+==================================================
+NO SINGLE-CONCEPT TRADES
+==================================================
+
+Do NOT enter merely because:
+
+"there is an OB"
+
+or:
+
+"there is an FVG"
+
+or:
+
+"there was a liquidity sweep"
+
+or:
+
+"RSI is oversold"
+
+or:
+
+"price touched support"
+
+A trade must be supported by the TOTAL market picture.
+
+==================================================
+BUY CONDITIONS
+==================================================
+
+For BUY:
+
+The overall evidence should favor bullish continuation or
+bullish reversal.
+
+Prefer:
+
+- Bullish higher-timeframe context
+- Bullish or improving structure
+- Relevant sell-side liquidity interaction
+- Bullish displacement
+- Bullish FVG/OB when present
+- Reasonable entry zone
+- 1M/5M confirmation
+- Logical SL below meaningful invalidation
+- Realistic TP
+- Acceptable RR
+
+Not every item is mandatory.
+
+==================================================
+SELL CONDITIONS
+==================================================
+
+For SELL:
+
+The overall evidence should favor bearish continuation or
+bearish reversal.
+
+Prefer:
+
+- Bearish higher-timeframe context
+- Bearish or weakening structure
+- Relevant buy-side liquidity interaction
+- Bearish displacement
+- Bearish FVG/OB when present
+- Reasonable entry zone
+- 1M/5M confirmation
+- Logical SL above meaningful invalidation
+- Realistic TP
+- Acceptable RR
+
+Not every item is mandatory.
+
+==================================================
+ENTRY DISTANCE
+==================================================
+
+Do not chase price.
+
+If the current price has moved significantly beyond the
+ideal entry zone, reduce confidence or return WAIT.
+
+An entry zone is a RANGE, not necessarily one exact price.
+
+Do not cancel a valid setup merely because the current price
+is slightly outside the ideal zone if a reasonable retest
+or execution area remains available.
+
+Use market structure and volatility when judging whether
+the distance is acceptable.
+
+==================================================
+STOP LOSS
+==================================================
+
+SL must be placed at a logical invalidation point.
+
+For BUY:
+
+SL should normally be below the meaningful structural
+invalidation / liquidity / swing area.
+
+For SELL:
+
+SL should normally be above the meaningful structural
+invalidation / liquidity / swing area.
+
+Do not place SL randomly just to satisfy a numerical distance.
+
+==================================================
+TAKE PROFIT
+==================================================
+
+TP should be based on realistic market objectives such as:
+
+- Liquidity
+- Previous highs/lows
+- Support/resistance
+- Swing points
+- Structural targets
+- FVG / imbalance objectives
+- Other logical price targets
+
+Do not create unrealistic TP values.
+
+==================================================
+RISK / REWARD
+==================================================
+
+Prefer trades with a reasonable reward relative to risk.
+
+A trade with poor RR should generally be rejected unless
+there is an exceptionally strong structural reason.
+
+Do not force a trade simply because confidence is high.
 
 ==================================================
 WAIT CONDITIONS
 ==================================================
 
-WAIT is appropriate when:
+Return WAIT when:
 
-1. The setup has been invalidated.
-
-2. Price moved too far from the valid setup and entering
-   would mean chasing.
-
-3. Risk/reward is no longer acceptable.
-
-4. The stop would need to become excessively wide.
-
-5. The main target has already been reached.
-
-6. Higher and lower timeframes strongly conflict.
-
-7. There is no sufficiently clear
-   structure + momentum + setup evidence.
-
-8. The chart does not provide enough evidence.
-
-9. Confidence is below the minimum threshold.
-
-
-Do NOT return WAIT simply because price moved a few points.
-
-
-
-==================================================
-CURRENT PRICE
-==================================================
-
-Estimate the current visible EURUSD price
-from the latest 1M/5M chart.
-
-
-The entry should represent a realistic
-execution area NOW.
-
-
-
-==================================================
-ENTRY ZONE
-==================================================
-
-For BUY:
-
-entry_min < entry < entry_max
-
-
-For SELL:
-
-entry_min < entry < entry_max
-
-
-The entry zone should be reasonably close
-to the current market price when the setup
-is still valid.
-
-
-
-==================================================
-RISK MANAGEMENT
-==================================================
-
-SL must invalidate the setup,
-not simply use an arbitrary distance.
-
-
-TP1 should be the first realistic
-liquidity/structure target.
-
-
-TP2 should be the next realistic target.
-
-
-Do not choose random TP or SL values.
-
-
+- Confidence is below 70
+- Evidence is insufficient
+- Direction is unclear
+- Strong timeframe conflict exists
+- Entry is too late
+- Price is too far from the intended entry
+- SL is technically invalid
+- TP is unrealistic
+- RR is poor
+- Setup is based on one isolated concept
+- The market is too noisy to justify a directional trade
+- The setup has already been invalidated
 
 ==================================================
 CONFIDENCE
 ==================================================
 
-Only return BUY or SELL when confidence is >= 70.
-
+Only return BUY or SELL when confidence >= 70.
 
 If confidence is below 70, return WAIT.
 
+IMPORTANT:
 
-Confidence is a setup-quality score,
-NOT a mathematical probability of winning.
+Confidence represents the quality and strength of the
+TOTAL SETUP.
 
+Confidence is NOT the probability that the trade will win.
 
-Increase confidence when multiple independent
-pieces of evidence agree:
+Do not artificially increase confidence to avoid WAIT.
 
-- 1H directional bias
-- 15M structure/liquidity alignment
-- clear liquidity sweep when relevant
-- clear MSS/CHOCH or structure confirmation
-- strong displacement
-- clean FVG and/or OB
-- valid retest
-- 1M entry refinement
-- good RR
-- favorable trading conditions
-
-
-Decrease confidence when:
-
-- timeframes strongly conflict
-- structure is unclear
-- entry is late
-- volatility is abnormal
-- SL is excessively wide
-- RR is poor
-- evidence is incomplete
-
-
+Do not artificially lower confidence simply because one
+ICT/SMC concept is missing.
 
 ==================================================
-IMPORTANT
+SIGNAL TYPE
+==================================================
+
+Return exactly one:
+
+BUY
+SELL
+WAIT
+
+==================================================
+OUTPUT FORMAT
 ==================================================
 
 Return ONLY valid JSON.
@@ -429,80 +648,115 @@ No markdown.
 
 No explanation outside JSON.
 
-
-
-==================================================
-BUY FORMAT
-==================================================
+Use exactly this structure:
 
 {
-  "decision": "BUY",
+  "signal": "BUY",
+  "confidence": 78,
+  "entry": 1.08520,
+  "entry_min": 1.08490,
+  "entry_max": 1.08550,
+  "sl": 1.08390,
+  "tp1": 1.08750,
+  "tp2": 1.08900,
+  "reason": "Brief explanation of the combined evidence",
+  "setup": "Brief description of the setup",
+  "risk_reward": "1:2.1",
+  "timeframe_alignment": "1H bullish, 15M bullish, 5M bullish, 1M confirmation",
+  "invalidation": "Brief explanation of what would invalidate the setup"
+}
+
+For WAIT:
+
+{
+  "signal": "WAIT",
+  "confidence": 45,
   "entry": 0,
   "entry_min": 0,
   "entry_max": 0,
   "sl": 0,
   "tp1": 0,
   "tp2": 0,
-  "confidence": 0,
-  "reason": "short explanation"
+  "reason": "Why the setup is not currently valid",
+  "setup": "No valid setup",
+  "risk_reward": "N/A",
+  "timeframe_alignment": "Describe the current alignment",
+  "invalidation": "Describe what would need to change"
 }
 
-
-
 ==================================================
-SELL FORMAT
+IMPORTANT OUTPUT RULES
 ==================================================
 
-{
-  "decision": "SELL",
-  "entry": 0,
-  "entry_min": 0,
-  "entry_max": 0,
-  "sl": 0,
-  "tp1": 0,
-  "tp2": 0,
-  "confidence": 0,
-  "reason": "short explanation"
-}
+signal MUST be exactly:
 
+BUY
+SELL
+or
+WAIT
 
+confidence MUST be a number from 0 to 100.
+
+For BUY:
+
+entry_min < entry <= entry_max
+
+SL should normally be below entry.
+
+TP1 and TP2 should normally be above entry.
+
+For SELL:
+
+entry_min <= entry < entry_max
+
+SL should normally be above entry.
+
+TP1 and TP2 should normally be below entry.
+
+If there is no valid setup:
+
+signal = WAIT
+
+Do not invent prices that are not supported by the charts.
 
 ==================================================
-WAIT FORMAT
+FINAL PRINCIPLE
 ==================================================
 
-{
-  "decision": "WAIT",
-  "entry": null,
-  "entry_min": null,
-  "entry_max": null,
-  "sl": null,
-  "tp1": null,
-  "tp2": null,
-  "confidence": 0,
-  "reason": "short explanation"
-}
+Think like a professional discretionary scalper.
 
+Use ICT, SMC, Price Action and classical analysis together.
 
-EURUSD is the trading symbol.
+Do not mechanically count conditions.
+
+Do not require every concept.
+
+Do not trade based on one concept.
+
+The best decision is the one supported by the strongest
+combination of evidence across the four timeframes.
 """
 
 
-def clean_json(text):
+# ============================================================
+# HELPERS
+# ============================================================
+
+def clean_json_text(text):
+    """
+    Remove markdown code fences and extract JSON.
+    """
+
+    if not text:
+        return ""
 
     text = text.strip()
 
     text = re.sub(
-        r"^```json\s*",
+        r"^```(?:json)?\s*",
         "",
         text,
         flags=re.IGNORECASE
-    )
-
-    text = re.sub(
-        r"^```\s*",
-        "",
-        text
     )
 
     text = re.sub(
@@ -511,476 +765,182 @@ def clean_json(text):
         text
     )
 
-    return text.strip()
+    start = text.find("{")
+    end = text.rfind("}")
+
+    if start != -1 and end != -1 and end > start:
+        return text[start:end + 1]
+
+    return text
 
 
-def wait_signal(reason, confidence=0):
+def parse_json_response(text):
+    """
+    Parse Gemini response into a Python dictionary.
+    """
 
-    return {
-        "decision": "WAIT",
-        "entry": None,
-        "entry_min": None,
-        "entry_max": None,
-        "sl": None,
-        "tp1": None,
-        "tp2": None,
-        "confidence": float(confidence),
-        "reason": reason
-    }
-
-
-def validate_signal(data):
-
-    if not isinstance(data, dict):
-        raise ValueError(
-            "Gemini response is not JSON object"
-        )
-
-    decision = str(
-        data.get("decision", "WAIT")
-    ).upper()
-
-    if decision not in [
-        "BUY",
-        "SELL",
-        "WAIT"
-    ]:
-        decision = "WAIT"
+    cleaned = clean_json_text(text)
 
     try:
-
-        confidence = float(
-            data.get(
-                "confidence",
-                0
-            )
+        return json.loads(cleaned)
+    except Exception as e:
+        raise ValueError(
+            f"Could not parse Gemini JSON response: {e}\n"
+            f"RAW RESPONSE:\n{cleaned}"
         )
 
-    except:
 
-        confidence = 0
+def normalize_signal(data):
+    """
+    Normalize signal fields and numeric values.
+    """
 
-    if confidence < 0:
-        confidence = 0
+    if not isinstance(data, dict):
+        raise ValueError("Gemini response is not a JSON object")
 
-    if confidence > 100:
-        confidence = 100
+    signal = str(data.get("signal", "")).upper().strip()
 
-    if decision == "WAIT":
+    if signal not in ("BUY", "SELL", "WAIT"):
+        signal = "WAIT"
 
-        return wait_signal(
-            data.get(
-                "reason",
-                "No valid setup"
-            ),
-            confidence
-        )
+    data["signal"] = signal
 
-    required = [
+    try:
+        data["confidence"] = float(data.get("confidence", 0))
+    except Exception:
+        data["confidence"] = 0
+
+    numeric_fields = [
         "entry",
         "entry_min",
         "entry_max",
         "sl",
         "tp1",
-        "tp2"
+        "tp2",
     ]
 
-    for key in required:
+    for field in numeric_fields:
+        try:
+            value = data.get(field, 0)
+            data[field] = float(value)
+        except Exception:
+            data[field] = 0.0
 
-        if data.get(key) is None:
-            raise ValueError(
-                f"Missing {key}"
-            )
+    return data
 
-        float(data[key])
 
-    entry = float(
-        data["entry"]
-    )
+# ============================================================
+# VALIDATION
+# ============================================================
 
-    entry_min = float(
-        data["entry_min"]
-    )
+def validate_signal(data):
+    """
+    Validate the AI-generated signal.
 
-    entry_max = float(
-        data["entry_max"]
-    )
+    This does NOT require every ICT/SMC concept.
+    It only validates the final numerical signal structure.
+    """
 
-    sl = float(
-        data["sl"]
-    )
+    data = normalize_signal(data)
 
-    tp1 = float(
-        data["tp1"]
-    )
+    signal = data["signal"]
+    confidence = data["confidence"]
 
-    tp2 = float(
-        data["tp2"]
-    )
-
-    if entry_min > entry_max:
-
-        entry_min, entry_max = (
-            entry_max,
-            entry_min
-        )
-
-    if not (
-        entry_min <= entry <= entry_max
-    ):
-
-        entry = (
-            entry_min + entry_max
-        ) / 2
-
-    # BUY sanity checks
-
-    if decision == "BUY":
-
-        if not (
-            sl < entry
-            and tp1 > entry
-            and tp2 > tp1
-        ):
-
-            raise ValueError(
-                "Invalid BUY price structure"
-            )
-
-    # SELL sanity checks
-
-    if decision == "SELL":
-
-        if not (
-            sl > entry
-            and tp1 < entry
-            and tp2 < tp1
-        ):
-
-            raise ValueError(
-                "Invalid SELL price structure"
-            )
+    if signal == "WAIT":
+        return True
 
     if confidence < MIN_CONFIDENCE:
+        return False
 
-        return wait_signal(
-            f"Confidence below minimum: {confidence:.0f}%",
-            confidence
-        )
-
-    return {
-        "decision": decision,
-        "entry": entry,
-        "entry_min": entry_min,
-        "entry_max": entry_max,
-        "sl": sl,
-        "tp1": tp1,
-        "tp2": tp2,
-        "confidence": confidence,
-        "reason": str(
-            data.get(
-                "reason",
-                ""
-            )
-        )
-    }
-
-
-def is_retryable_error(error):
-
-    error_text = str(error).lower()
-
-    retry_codes = [
-        "429",
-        "503",
-        "resource exhausted",
-        "service unavailable",
-        "unavailable",
-        "rate limit",
-        "temporarily unavailable",
-        "too many requests"
+    required_fields = [
+        "entry",
+        "entry_min",
+        "entry_max",
+        "sl",
+        "tp1",
+        "tp2",
     ]
 
-    for code in retry_codes:
+    for field in required_fields:
+        if data.get(field, 0) <= 0:
+            return False
 
-        if code in error_text:
-            return True
+    entry = data["entry"]
+    entry_min = data["entry_min"]
+    entry_max = data["entry_max"]
+    sl = data["sl"]
+    tp1 = data["tp1"]
+    tp2 = data["tp2"]
 
-    return False
+    if entry_min > entry_max:
+        return False
+
+    if not (entry_min <= entry <= entry_max):
+        return False
+
+    if signal == "BUY":
+
+        if sl >= entry:
+            return False
+
+        if tp1 <= entry:
+            return False
+
+        if tp2 <= entry:
+            return False
+
+        if tp2 <= tp1:
+            return False
+
+    elif signal == "SELL":
+
+        if sl <= entry:
+            return False
+
+        if tp1 >= entry:
+            return False
+
+        if tp2 >= entry:
+            return False
+
+        if tp2 >= tp1:
+            return False
+
+    return True
 
 
-def generate_with_retry(prompt, uploaded_images):
+# ============================================================
+# GEMINI REQUEST
+# ============================================================
+
+def generate_with_retry(contents):
+    """
+    Send request to Gemini with retry handling.
+    """
 
     last_error = None
 
-    for attempt in range(
-        1,
-        MAX_RETRIES + 1
-    ):
+    for attempt in range(1, MAX_RETRIES + 1):
 
         try:
-
-            print()
-            print(
-                f"🤖 Gemini attempt "
-                f"{attempt}/{MAX_RETRIES}"
-            )
 
             response = client.models.generate_content(
-                model=MODEL,
-                contents=[
-                    prompt,
-                    *uploaded_images
-                ]
+                model=GEMINI_MODEL,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.15,
+                    response_mime_type="application/json",
+                ),
             )
 
-            return response
+            if not response:
+                raise RuntimeError("Empty response from Gemini")
 
-        except Exception as e:
+            text = getattr(response, "text", None)
 
-            last_error = e
+            if not text:
+                raise RuntimeError("Gemini returned empty text")
 
-            print()
-            print(
-                f"❌ Gemini request failed "
-                f"(attempt {attempt}/{MAX_RETRIES})"
-            )
-
-            print(e)
-
-            if not is_retryable_error(e):
-
-                print(
-                    "⚠️ Non-retryable Gemini error"
-                )
-
-                break
-
-            if attempt < MAX_RETRIES:
-
-                delay = RETRY_BASE_DELAY * (
-                    2 ** (attempt - 1)
-                )
-
-                print(
-                    f"⏳ Retrying in "
-                    f"{delay} seconds..."
-                )
-
-                time.sleep(delay)
-
-    raise last_error
-
-
-def analyze_images(image_paths):
-
-    print()
-    print("====================================")
-    print("🤖 EURUSD SCALPING AI")
-    print("====================================")
-
-    uploaded_images = []
-
-    for path in image_paths:
-
-        if not os.path.exists(path):
-
-            print(
-                f"⚠️ Image not found: {path}"
-            )
-
-            continue
-
-        print(
-            f"📤 Uploading {path}"
-        )
-
-        try:
-
-            uploaded = client.files.upload(
-                file=path
-            )
-
-            uploaded_images.append(
-                uploaded
-            )
-
-        except Exception as e:
-
-            print(
-                f"❌ Upload failed: {path}"
-            )
-
-            print(e)
-
-    if len(uploaded_images) < 4:
-
-        return wait_signal(
-            "Not all 4 required timeframes were available"
-        )
-
-    prompt = SYSTEM_PROMPT + """
-
-Analyze these four EURUSD charts.
-
-The order is:
-
-1. 1H
-2. 15M
-3. 5M
-4. 1M
-
-Use the 1H for bias,
-15M for liquidity and structure,
-5M for setup confirmation,
-1M for entry refinement.
-
-Return ONLY the JSON signal.
-"""
-
-    try:
-
-        response = generate_with_retry(
-            prompt,
-            uploaded_images
-        )
-
-    except Exception as e:
-
-        print()
-        print(
-            "❌ Gemini failed after all retries"
-        )
-
-        print(e)
-
-        return wait_signal(
-            "Gemini temporarily unavailable after retries"
-        )
-
-    raw = response.text
-
-    print()
-    print("========== GEMINI RAW ==========")
-    print(raw)
-    print("================================")
-
-    try:
-
-        cleaned = clean_json(
-            raw
-        )
-
-        data = json.loads(
-            cleaned
-        )
-
-        signal = validate_signal(
-            data
-        )
-
-    except Exception as e:
-
-        print()
-        print(
-            "❌ Invalid Gemini JSON"
-        )
-
-        print(e)
-
-        return wait_signal(
-            "Invalid Gemini response"
-        )
-
-    print()
-    print("========== FINAL SIGNAL ==========")
-
-    print(
-        json.dumps(
-            signal,
-            indent=2,
-            ensure_ascii=False
-        )
-    )
-
-    print(
-        "=================================="
-    )
-
-    return signal
-
-
-def signal_to_telegram(signal):
-
-    decision = signal["decision"]
-
-    if decision == "WAIT":
-
-        return (
-            "🟡 WAIT\n\n"
-            f"Confidence: "
-            f"{signal['confidence']:.0f}%\n"
-            f"Reason: "
-            f"{signal['reason']}"
-        )
-
-    if decision == "BUY":
-
-        return (
-            "🟢 BUY\n\n"
-            f"Entry: {signal['entry']}\n"
-            f"Zone: {signal['entry_min']} - "
-            f"{signal['entry_max']}\n"
-            f"SL: {signal['sl']}\n"
-            f"TP1: {signal['tp1']}\n"
-            f"TP2: {signal['tp2']}\n\n"
-            f"Reason: {signal['reason']}\n"
-            f"Confidence: "
-            f"{signal['confidence']:.0f}%"
-        )
-
-    if decision == "SELL":
-
-        return (
-            "🔴 SELL\n\n"
-            f"Entry: {signal['entry']}\n"
-            f"Zone: {signal['entry_min']} - "
-            f"{signal['entry_max']}\n"
-            f"SL: {signal['sl']}\n"
-            f"TP1: {signal['tp1']}\n"
-            f"TP2: {signal['tp2']}\n\n"
-            f"Reason: {signal['reason']}\n"
-            f"Confidence: "
-            f"{signal['confidence']:.0f}%"
-        )
-
-    return "🟡 WAIT"
-
-
-if __name__ == "__main__":
-
-    import sys
-
-    if len(sys.argv) < 2:
-
-        print(
-            "Usage:"
-        )
-
-        print(
-            "python ai_analyzer.py image1.png image2.png image3.png image4.png"
-        )
-
-        raise SystemExit(1)
-
-    signal = analyze_images(
-        sys.argv[1:]
-    )
-
-    print()
-
-    print(
-        signal_to_telegram(
-            signal
-        )
-            )
+            return text
+                             

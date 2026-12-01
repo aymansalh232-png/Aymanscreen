@@ -90,8 +90,11 @@ def safe_click(page, selector, description):
 
                 return True
 
-    except Exception:
-        pass
+    except Exception as error:
+
+        log(
+            f"Could not close {description}: {error}"
+        )
 
     return False
 
@@ -104,7 +107,7 @@ def clean_page(page):
 
     log("Cleaning TradingView page...")
 
-    # محاولة إغلاق النوافذ المنبثقة بزر ESC
+    # محاولة إغلاق النوافذ المنبثقة
 
     try:
 
@@ -117,7 +120,7 @@ def clean_page(page):
     except Exception:
         pass
 
-    # أزرار إغلاق النوافذ والإعلانات
+    # أزرار إغلاق الإعلانات والنوافذ
 
     close_selectors = [
 
@@ -143,11 +146,11 @@ def clean_page(page):
             "popup"
         )
 
-    # رفض ملفات تعريف الارتباط أو إغلاقها
+    # ملفات تعريف الارتباط Cookies
 
     cookie_selectors = [
 
-        'button:has-text("Don't allow")',
+        "button:has-text(\"Don't allow\")",
 
         'button:has-text("Reject all")',
 
@@ -171,7 +174,7 @@ def clean_page(page):
 
             break
 
-    # إغلاق رسائل المساعدة
+    # رسائل المساعدة
 
     help_selectors = [
 
@@ -195,7 +198,7 @@ def clean_page(page):
             "help message"
         )
 
-    # محاولة أخيرة لإغلاق النوافذ
+    # محاولة أخيرة
 
     try:
 
@@ -267,7 +270,7 @@ def capture_timeframe(browser, name, interval):
 
             clean_page(page)
 
-            # انتظار إضافي لاستقرار الشارت
+            # انتظار استقرار الشارت
 
             log(
                 f"Waiting for {name} chart stability..."

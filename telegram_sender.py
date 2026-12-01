@@ -36,46 +36,96 @@ def send_telegram(message):
 
     response.raise_for_status()
 
-    print("Telegram message sent successfully.")
+    print(
+        "Telegram message sent successfully."
+    )
 
 
 def format_signal(data):
 
     decision = data["decision"]
 
-    current = data["current_price"]
+    score = data["confidence_score"]
 
-    score = data["quality_score"]
+    setup = data["setup_type"]
 
-    model = data["setup_model"]
+    reasoning = data.get(
+        "reasoning",
+        []
+    )
 
-    reason = data["reason"]
+    invalidation = data.get(
+        "invalidation",
+        ""
+    )
 
-    invalidation = data["invalidation"]
+    wait_reason = data.get(
+        "wait_reason",
+        ""
+    )
 
-    wait_for = data["what_to_wait_for"]
+    # =====================================================
+    # BUY
+    # =====================================================
 
     if decision == "BUY":
+
+        entry = data["entry"]
+
+        stop_loss = data["stop_loss"]
+
+        take_profit = data["take_profit"]
+
+        tp1 = (
+            take_profit[0]
+            if len(take_profit) > 0
+            else None
+        )
+
+        tp2 = (
+            take_profit[1]
+            if len(take_profit) > 1
+            else None
+        )
+
+        tp3 = (
+            take_profit[2]
+            if len(take_profit) > 2
+            else None
+        )
+
+        reason_text = "\n".join(
+            f"• {item}"
+            for item in reasoning
+        )
+
+        tp3_text = ""
+
+        if tp3 is not None:
+
+            tp3_text = (
+                f"\nTP3: {tp3}"
+            )
 
         return f"""
 🟢 EUR/USD — BUY
 
-Current Price: {current}
+Entry: {entry}
 
-Entry: {data["entry"]}
-Stop Loss: {data["sl"]}
+Stop Loss: {stop_loss}
 
-TP1: {data["tp1"]}
-TP2: {data["tp2"]}
+TP1: {tp1}
+TP2: {tp2}{tp3_text}
 
 RR: 1:{data["rr"]:.2f}
-Quality: {score:.0f}/100
+
+Confidence: {score}/10
 
 Setup:
-{model}
+{setup}
 
 Reason:
-{reason}
+{reason_text}
 
 Invalidation:
 {invalidation}
@@ -83,27 +133,68 @@ Invalidation:
 ⚠️ Analysis only — no automatic trade execution.
 """.strip()
 
+    # =====================================================
+    # SELL
+    # =====================================================
+
     if decision == "SELL":
+
+        entry = data["entry"]
+
+        stop_loss = data["stop_loss"]
+
+        take_profit = data["take_profit"]
+
+        tp1 = (
+            take_profit[0]
+            if len(take_profit) > 0
+            else None
+        )
+
+        tp2 = (
+            take_profit[1]
+            if len(take_profit) > 1
+            else None
+        )
+
+        tp3 = (
+            take_profit[2]
+            if len(take_profit) > 2
+            else None
+        )
+
+        reason_text = "\n".join(
+            f"• {item}"
+            for item in reasoning
+        )
+
+        tp3_text = ""
+
+        if tp3 is not None:
+
+            tp3_text = (
+                f"\nTP3: {tp3}"
+            )
 
         return f"""
 🔴 EUR/USD — SELL
 
-Current Price: {current}
+Entry: {entry}
 
-Entry: {data["entry"]}
-Stop Loss: {data["sl"]}
+Stop Loss: {stop_loss}
 
-TP1: {data["tp1"]}
-TP2: {data["tp2"]}
+TP1: {tp1}
+TP2: {tp2}{tp3_text}
 
 RR: 1:{data["rr"]:.2f}
-Quality: {score:.0f}/100
+
+Confidence: {score}/10
 
 Setup:
-{model}
+{setup}
 
 Reason:
-{reason}
+{reason_text}
 
 Invalidation:
 {invalidation}
@@ -111,18 +202,28 @@ Invalidation:
 ⚠️ Analysis only — no automatic trade execution.
 """.strip()
 
+    # =====================================================
+    # WAIT
+    # =====================================================
+
+    reason_text = "\n".join(
+        f"• {item}"
+        for item in reasoning
+    )
+
     return f"""
 🟡 EUR/USD — WAIT
 
-Current Price: {current}
+Confidence: {score}/10
 
-Quality: {score:.0f}/100
-
-What we are waiting for:
-{wait_for}
+Setup:
+{setup}
 
 Reason:
-{reason}
+{reason_text}
+
+What we are waiting for:
+{wait_reason}
 
 Invalidation:
 {invalidation}

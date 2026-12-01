@@ -1,4 +1,3 @@
-
 import os
 import json
 import re
@@ -349,7 +348,6 @@ the setup.
 ==================================================
 TRADE DECISION LOGIC
 ==================================================
-
 Do NOT treat every ICT/SMC concept as a mandatory condition.
 
 The quality of a trade must be judged by the COMBINATION
@@ -827,9 +825,7 @@ def normalize_signal(data):
             data[field] = 0.0
 
     return data
-
-
-# ============================================================
+    # ============================================================
 # VALIDATION
 # ============================================================
 
@@ -941,7 +937,8 @@ def generate_with_retry(contents):
 
             if not text:
                 raise RuntimeError("Gemini returned empty text")
-              return text
+
+            return text
 
         except Exception as e:
 
@@ -988,7 +985,9 @@ def analyze_images(image_paths):
     """
 
     if image_paths is None:
-        raise ValueError("image_paths is None. snapshot.py did not provide chart image paths.")
+        raise ValueError(
+            "image_paths is None. snapshot.py did not provide chart image paths."
+        )
 
     if not isinstance(image_paths, (list, tuple)):
         raise TypeError(
@@ -1014,7 +1013,8 @@ def analyze_images(image_paths):
             f"Expected 4 chart images (1H, 15M, 5M, 1M), "
             f"but received {len(image_paths)}"
         )
-      contents = []
+
+    contents = []
 
     contents.append(
         """
@@ -1082,7 +1082,8 @@ Return exactly the JSON format requested by the system instructions.
 
         elif suffix == ".webp":
             mime_type = "image/webp"
-          elif suffix == ".gif":
+
+        elif suffix == ".gif":
             mime_type = "image/gif"
 
         contents.append(
@@ -1161,9 +1162,7 @@ Return exactly the JSON format requested by the system instructions.
     )
 
     return data
-
-
-# ============================================================
+    # ============================================================
 # FORMAT TELEGRAM MESSAGE
 # ============================================================
 
@@ -1176,7 +1175,8 @@ def format_signal_message(signal):
         raise ValueError("Gemini returned None signal")
 
     signal = normalize_signal(signal)
-direction = signal["signal"]
+
+    direction = signal["signal"]
     confidence = signal["confidence"]
 
     reason = signal.get(
@@ -1233,7 +1233,7 @@ direction = signal["signal"]
         f"TP1: {tp1:.5f}\n"
         f"TP2: {tp2:.5f}\n\n"
         f"RR: {rr}\n\n"
-      f"Setup:\n{setup}\n\n"
+        f"Setup:\n{setup}\n\n"
         f"Reason:\n{reason}\n\n"
         f"Timeframe Alignment:\n{alignment}\n\n"
         f"Invalidation:\n{invalidation}"
@@ -1242,16 +1242,10 @@ direction = signal["signal"]
 
 def signal_to_telegram(signal):
     """
-    Compatibility wrapper used by snapshot.py.
-
-    snapshot.py calls signal_to_telegram(), while the original
-    formatter is named format_signal_message(). Keep both names
-    working so the two files stay compatible.
+    Backward-compatible wrapper used by snapshot.py.
     """
-
     if signal is None:
         raise ValueError("Cannot format Telegram message: signal is None")
-
     return format_signal_message(signal)
 
 

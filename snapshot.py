@@ -22,7 +22,13 @@ TG_CHAT_ID = os.getenv(
     "TG_CHAT_ID"
 )
 
-SYMBOL = "BITSTAMP:BTCUSD"
+
+# ==========================================
+# EURUSD
+# ==========================================
+
+SYMBOL = "FX:EURUSD"
+
 
 SCAN_INTERVAL = int(
     os.getenv(
@@ -31,6 +37,7 @@ SCAN_INTERVAL = int(
     )
 )
 
+
 MAX_RUNS = int(
     os.getenv(
         "MAX_RUNS",
@@ -38,6 +45,10 @@ MAX_RUNS = int(
     )
 )
 
+
+# ==========================================
+# TIMEFRAMES
+# ==========================================
 
 TIMEFRAMES = [
     {
@@ -58,6 +69,10 @@ TIMEFRAMES = [
     }
 ]
 
+
+# ==========================================
+# TELEGRAM MESSAGE
+# ==========================================
 
 def send_telegram_message(
     message
@@ -101,6 +116,10 @@ def send_telegram_message(
         )
 
 
+# ==========================================
+# TELEGRAM PHOTO
+# ==========================================
+
 def send_photo_to_telegram(
     image_bytes,
     label
@@ -116,7 +135,7 @@ def send_photo_to_telegram(
 
     files = {
         "photo": (
-            f"BTCUSD_{label}.png",
+            f"EURUSD_{label}.png",
             image_bytes,
             "image/png"
         )
@@ -125,7 +144,7 @@ def send_photo_to_telegram(
     payload = {
         "chat_id": TG_CHAT_ID,
         "caption": (
-            f"BTCUSD {label}\n"
+            f"EUR/USD {label}\n"
             f"{datetime.now().strftime('%H:%M:%S')}"
         )
     }
@@ -151,6 +170,10 @@ def send_photo_to_telegram(
         )
 
 
+# ==========================================
+# CAPTURE CHART
+# ==========================================
+
 async def capture_chart(
     browser,
     interval,
@@ -168,7 +191,7 @@ async def capture_chart(
     try:
 
         print(
-            f"📸 Capturing {label}..."
+            f"📸 Capturing EUR/USD {label}..."
         )
 
         context = (
@@ -230,6 +253,10 @@ async def capture_chart(
             await context.close()
 
 
+# ==========================================
+# CAPTURE ALL TIMEFRAMES
+# ==========================================
+
 async def capture_all():
 
     results = []
@@ -270,6 +297,10 @@ async def capture_all():
     return results
 
 
+# ==========================================
+# SAVE IMAGES
+# ==========================================
+
 def save_images(
     results
 ):
@@ -284,7 +315,7 @@ def save_images(
     for image, label in results:
 
         path = (
-            f"charts/BTCUSD_{label}.png"
+            f"charts/EURUSD_{label}.png"
         )
 
         with open(
@@ -301,30 +332,47 @@ def save_images(
     return paths
 
 
+# ==========================================
+# RUN ONE CYCLE
+# ==========================================
+
 def run_cycle(
     cycle
 ):
 
     print()
     print("====================================")
+
     print(
-        f"🔥 BTCUSD SCALPING CYCLE #{cycle}"
+        f"🔥 EUR/USD SCALPING CYCLE #{cycle}"
     )
+
     print(
         datetime.now().strftime(
             "%Y-%m-%d %H:%M:%S"
         )
     )
+
     print("====================================")
+
+
+    # ==================================
+    # CAPTURE
+    # ==================================
 
     results = asyncio.run(
         capture_all()
     )
 
+
+    # ==================================
+    # CHECK 4 CHARTS
+    # ==================================
+
     if len(results) != 4:
 
         message = (
-            "⚠️ BTCUSD Scalping\n\n"
+            "⚠️ EUR/USD Scalping\n\n"
             f"Captured {len(results)}/4 charts.\n"
             "Analysis skipped."
         )
@@ -337,7 +385,11 @@ def run_cycle(
 
         return
 
-    # Send screenshots
+
+    # ==================================
+    # SEND SCREENSHOTS
+    # ==================================
+
     for image, label in results:
 
         send_photo_to_telegram(
@@ -345,17 +397,24 @@ def run_cycle(
             label
         )
 
+
+    # ==================================
+    # SAVE SCREENSHOTS
+    # ==================================
+
     image_paths = save_images(
         results
     )
+
 
     # ==================================
     # GEMINI
     # ==================================
 
     print()
+
     print(
-        "🤖 Sending 4 charts to Gemini..."
+        "🤖 Sending 4 EUR/USD charts to Gemini..."
     )
 
     try:
@@ -378,6 +437,7 @@ def run_cycle(
 
         return
 
+
     # ==================================
     # TELEGRAM SIGNAL
     # ==================================
@@ -392,11 +452,13 @@ def run_cycle(
         message
     )
 
+
     # ==================================
     # TRADE MANAGER
     # ==================================
 
     print()
+
     print(
         "🤖 Passing signal to Trade Manager..."
     )
@@ -419,18 +481,32 @@ def run_cycle(
 
         return
 
+
     print()
+
     print(
-        "✅ Scalping cycle completed"
+        "✅ EUR/USD scalping cycle completed"
     )
 
+
+# ==========================================
+# MAIN
+# ==========================================
 
 def main():
 
     print()
     print("======================================")
-    print("🚀 BTCUSD AUTO SCALPING ANALYZER")
+
+    print(
+        "🚀 EUR/USD AUTO SCALPING ANALYZER"
+    )
+
     print("======================================")
+
+    print(
+        "Symbol: EUR/USD"
+    )
 
     print(
         "Timeframes: 1H / 15M / 5M / 1M"
@@ -450,6 +526,7 @@ def main():
     print(
         "======================================"
     )
+
 
     for cycle in range(
         1,
@@ -472,9 +549,11 @@ def main():
                 "⚠️ Unexpected bot error."
             )
 
+
         if cycle < MAX_RUNS:
 
             print()
+
             print(
                 f"⏳ Waiting "
                 f"{SCAN_INTERVAL} seconds..."
@@ -484,9 +563,11 @@ def main():
                 SCAN_INTERVAL
             )
 
+
     print()
+
     print(
-        "🛑 Scalping analyzer finished"
+        "🛑 EUR/USD scalping analyzer finished"
     )
 
 

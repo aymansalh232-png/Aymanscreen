@@ -9,8 +9,7 @@ from google.genai import types
 # ==================================================
 # AYMANSCREEN PROFESSIONAL ANALYZER
 # ==================================================
-
-MODEL_NAME = "gemini-3.8-flash"
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 CHARTS_DIR = Path("charts")
 
